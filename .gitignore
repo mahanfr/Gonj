@@ -1,0 +1,8 @@
+*.bin
+*.efi
+*.o
+*.exe
+*.iso
+*.img
+bootloader/OVMFbin
+build
