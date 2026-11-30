@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include "src/common/uefi_data.h"
 #include "src/graphics/basic_graphics.h"
+#include "src/gdt/gdt.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -12,4 +13,12 @@ void _start(UEFIBootData* uefiBootData) {
     BG_SetBgColor(0xFF181818);
     BG_ClearBg();
     print("Hello World From Kernel!\n");
+
+    GDTDescriptor gdtDescriptor;
+    gdtDescriptor.limit = sizeof(GDT) - 1;
+    gdtDescriptor.base = (uint64_t)&G_DefaultGDT;
+    LoadGDT(&gdtDescriptor);
+    print("Loaded the GDT Table!\n");
+
+    while (true);
 }

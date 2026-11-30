@@ -3,16 +3,19 @@
 .globl LoadGDT
 .type LoadGDT, @function
 LoadGDT:
-    lgdt    (%rdi)
-    movw    $0x10, %ax
-    movw    %ax, %ds
-    movw    %ax, %es
-    movw    %ax, %fs
-    movw    %ax, %gs
-    movw    %ax, %ss
-    popq    %rdi
-    movq    $0x08, %rax
-    pushq   %rax
-    pushq   %rdi
-    lretq
+    cli
+    lgdt   (%rdi)
+    mov    $0x10, %ax
+    mov    %ax, %ds
+    mov    %ax, %es
+    mov    %ax, %fs
+    mov    %ax, %gs
+    mov    %ax, %ss
+    pop    %rdi
+    mov    $0x08, %rax
+    push   %rax
+    push   %rdi
+    retfq
+    sti
+    ret
     .size LoadGDT, . - LoadGDT

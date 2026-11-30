@@ -1,3 +1,4 @@
+set StartupDelay 0
 @echo -off
 mode 80 25
 
@@ -63,6 +64,6 @@ if exist fs7:\efi\boot\bootx64.efi then
  goto END
 endif
 
- echo "Unable to find bootloader".
- 
+echo "Unable to find bootloader".
+
 :END

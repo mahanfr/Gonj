@@ -240,6 +240,10 @@ EFI_STATUS efi_main (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
                     uefi_call_wrapper(kernel->SetPosition, 2, kernel, phdr->p_offset);
                     UINTN size = phdr->p_filesz;
                     uefi_call_wrapper(kernel->Read, 3, kernel, &size, (void*)segment);
+
+                    uint8_t* bss_start = (uint8_t*)segment + phdr->p_filesz;
+                    UINTN    bss_len   = phdr->p_memsz - phdr->p_filesz;
+                    uefi_call_wrapper(BS->SetMem, 3, bss_start, bss_len, 0);
                     break;
                 }
         }
@@ -289,7 +293,13 @@ EFI_STATUS efi_main (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
     uefiBootData->mMapEntries = noEntries;
     uefiBootData->rsdp = rsdp;
 
-    SystemTable->BootServices->ExitBootServices(ImageHandle, mapKey);
+    // SystemTable->BootServices->ExitBootServices(ImageHandle, mapKey);
+    for (;;) {
+        map = LibMemoryMap(&noEntries, &mapKey, &descriptorSize, &descriptorVersion);
+        Status = SystemTable->BootServices->ExitBootServices(ImageHandle, mapKey);
+        if (Status == EFI_SUCCESS) break;
+        if (Status != EFI_INVALID_PARAMETER) { TRACE(Status); return Status; }
+    }
 
     KernelStart(uefiBootData);
     return EFI_SUCCESS;
