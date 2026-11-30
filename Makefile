@@ -15,6 +15,10 @@ ASMSRC = $(call rwildcard,$(SRC_DIR),*.s)
 MODULE_OBJS  = $(patsubst $(SRC_DIR)/%.c, $(MODULES_DIR)/%.o, $(SRC))
 MODULE_OBJS += $(patsubst $(SRC_DIR)/%.s, $(MODULES_DIR)/%_asm.o, $(ASMSRC))
 
+MKFS = /sbin/mkfs.vfat
+TARGET = $(BUILD_DIR)/gonj.img
+ASSETS = ./assets/cp850-8x16.psf
+
 .PHONY: bootloader modules build bundle run
 
 bootloader:
@@ -37,21 +41,29 @@ build: modules bootloader kernel.c
 	$(LD) $(LDFLAGS) -o $(BUILD_DIR)/gonj.elf \
 		$(BUILD_DIR)/kernel.o $(MODULE_OBJS)
 
-bundle: build
-	mkdir -p $(ISODIR)/boot/grub
-	cp $(BUILD_DIR)/gonj.bin $(ISODIR)/boot/gonj.bin
-	cp bootloader/grub.cfg $(ISODIR)/boot/grub/grub.cfg
-	grub-mkrescue -o $(BUILD_DIR)/gonj.iso $(ISODIR)
+base-img: always
+ifeq (,$(wildcard $(TARGET)))
+	dd if=/dev/zero of=$(TARGET) bs=512 count=93750
+endif
+
+bundle: base-img build
+	$(MKFS) $(TARGET)
+	mmd -i $(TARGET) ::/EFI
+	mmd -i $(TARGET) ::/EFI/BOOT
+	mcopy -i $(TARGET) ./bootloader/build/bootx64.efi ::/EFI/BOOT
+	mcopy -i $(TARGET) ./bootloader/startup.nsh ::
+	mcopy -i $(TARGET) $(BUILD_DIR)/gonj.elf ::
+	mcopy -i $(TARGET) $(ASSETS) ::
+	@ echo DONE. CREATED $(TARGET)
 
 run: build bundle
 	qemu-system-x86_64 -cpu qemu64 -machine q35 \
     -drive if=pflash,format=raw,unit=0,file=./bootloader/OVMFbin/OVMF_CODE.fd,readonly=on \
     -drive if=pflash,format=raw,unit=1,file=./bootloader/OVMFbin/OVMF_VARS.fd \
-    -drive file=$(BUILD_DIR)/gonj.iso,format=raw,if=none,media=cdrom,id=cd0,readonly=on \
-    -device ide-cd,drive=cd0,bootindex=1 \
+    -drive file=$(TARGET) \
     -net none -m 256M -k en-us \
 	-vga std -display sdl \
-	-d int,cpu_reset -no-reboot -serial stdio
+	-serial stdio
 
 always:
 	mkdir -p $(MODULES_DIR)

@@ -192,7 +192,7 @@ EFI_STATUS efi_main (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
     InitializeLib(ImageHandle, SystemTable);
     Print(L"Bootloader Started!\n\r");
 
-    EFI_FILE* kernel = LoadFile(NULL, L"kernel.elf", ImageHandle, SystemTable);
+    EFI_FILE* kernel = LoadFile(NULL, L"gonj.elf", ImageHandle, SystemTable);
 
     if(kernel == NULL) {
         Print(L"Could not load kernel \n\r");
@@ -246,7 +246,7 @@ EFI_STATUS efi_main (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
 
     FrameBuffer *new_FrameBuf = InitializeGOP();
     if (new_FrameBuf == NULL) return EFI_ERROR(24);
-    PSF1_FONT *newFont = LoadPSF1Font(NULL, L"zap-light16.psf", ImageHandle, SystemTable);
+    PSF1_FONT *newFont = LoadPSF1Font(NULL, L"cp850-8x16.psf", ImageHandle, SystemTable);
     if (newFont == NULL) {
         Print(L"Font not Found!\n\r");
     } else {
