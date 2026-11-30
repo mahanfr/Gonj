@@ -140,7 +140,7 @@ BOOLEAN IsElfFHeader(Elf64_Ehdr header) {
 }
 
 Elf64_Ehdr* ReadElfHeader(EFI_FILE* file) {
-    Elf64_Ehdr* header;
+    Elf64_Ehdr* header = NULL;
     EFI_STATUS Status;
 
     EFI_FILE_INFO* FileInfo = LibFileInfo(file);
@@ -149,6 +149,7 @@ Elf64_Ehdr* ReadElfHeader(EFI_FILE* file) {
         return NULL;
     }
 
+    BS->AllocatePool(EfiLoaderData, sizeof(Elf64_Ehdr), (void**)&header);
     UINTN size = sizeof(*header);
     Status = uefi_call_wrapper(file->Read, 3, file, &size, header);
     if (EFI_ERROR(Status)) {
@@ -196,11 +197,11 @@ EFI_STATUS efi_main (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
 
     if(kernel == NULL) {
         Print(L"Could not load kernel \n\r");
-    }else {
+    } else {
         Print(L"Kernel File Loaded Successfuly \n\r");
     }
 
-    Elf64_Ehdr* header;
+    Elf64_Ehdr* header = NULL;
     EFI_STATUS Status;
 
     EFI_FILE_INFO* FileInfo = LibFileInfo(kernel);
@@ -208,6 +209,7 @@ EFI_STATUS efi_main (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
         Print(L"Failed to fetch file info!\n\r");
     }
 
+    BS->AllocatePool(EfiLoaderData, sizeof(Elf64_Ehdr), (void**)&header);
     UINTN size = sizeof(*header);
     Status = uefi_call_wrapper(kernel->Read, 3, kernel, &size, header);
     if (EFI_ERROR(Status)) {
@@ -232,7 +234,7 @@ EFI_STATUS efi_main (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
         switch (phdr->p_type) {
             case PT_LOAD:
                 {
-                    int pages = (phdr->p_memsz + 8 - 1)/ 8;
+                    int pages = (phdr->p_memsz + EFI_PAGE_SIZE - 1) / EFI_PAGE_SIZE;
                     Elf64_Addr segment = phdr->p_paddr;
                     uefi_call_wrapper(BS->AllocatePages, 4, AllocateAddress, EfiLoaderData, pages, &segment);
                     uefi_call_wrapper(kernel->SetPosition, 2, kernel, phdr->p_offset);
@@ -277,7 +279,8 @@ EFI_STATUS efi_main (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
 
     void (*KernelStart)(UEFIBootData*) = ((__attribute__((sysv_abi)) void (*)(UEFIBootData*) ) header->e_entry);
 
-    UEFIBootData* uefiBootData;
+    UEFIBootData* uefiBootData = NULL;
+    BS->AllocatePool(EfiLoaderData, sizeof(UEFIBootData), (void**)&uefiBootData);
     uefiBootData->frameBuffer = new_FrameBuf;
     uefiBootData->consoleFont = newFont;
     uefiBootData->mMap = (EFIMemoryDescriptor*) map;
