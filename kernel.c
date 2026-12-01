@@ -4,9 +4,8 @@
 #include "src/common/uefi_data.h"
 #include "src/graphics/basic_graphics.h"
 #include "src/gdt/gdt.h"
-#include "src/memory/virt_mem.h"
+#include "src/kernel_init.h"
 #include "src/memory/heap.h"
-#include "src/interrupts/intr.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -31,6 +30,9 @@ void _start(UEFIBootData* uefiBootData) {
 
     (void) InitializeInterrupts();
     print("Initialized Interrupts\n");
+
+    (void) InitializeACPI(uefiBootData);
+    print("Initialized ACPI\n");
 
     while(true) { asm ("hlt"); }
 }
