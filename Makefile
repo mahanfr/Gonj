@@ -26,6 +26,11 @@ bootloader:
 
 modules: always $(MODULE_OBJS)
 
+$(MODULES_DIR)/interrupts/interrupts.o: $(SRC_DIR)/interrupts/interrupts.c
+	@ echo CC $^
+	mkdir -p $(@D)
+	$(CC) -mno-red-zone -mgeneral-regs-only -ffreestanding -c $^ -o $@
+
 $(MODULES_DIR)/%_asm.o: $(SRC_DIR)/%.s
 	@ echo AS $^
 	mkdir -p $(@D)

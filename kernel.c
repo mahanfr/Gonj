@@ -6,6 +6,7 @@
 #include "src/gdt/gdt.h"
 #include "src/memory/virt_mem.h"
 #include "src/memory/heap.h"
+#include "src/interrupts/intr.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -27,6 +28,9 @@ void _start(UEFIBootData* uefiBootData) {
 
     (void) MEM_InitializeHeap((void*) 0x0000100000000000, 0x10);
     print("Initialized Heap Memory\n");
+
+    (void) InitializeInterrupts();
+    print("Initialized Interrupts\n");
 
     while(true) { asm ("hlt"); }
 }
