@@ -6,3 +6,4 @@
 *.img
 bootloader/OVMFbin
 build
+notes

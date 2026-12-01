@@ -64,7 +64,6 @@ run: build bundle
     -net none -m 256M -k en-us \
 	-vga std -display sdl \
 	-serial stdio
-	#-d int,cpu_reset -no-reboot -serial stdio
 
 always:
 	mkdir -p $(MODULES_DIR)

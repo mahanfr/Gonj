@@ -4,6 +4,7 @@
 #include "src/common/uefi_data.h"
 #include "src/graphics/basic_graphics.h"
 #include "src/gdt/gdt.h"
+#include "src/memory/virt_mem.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -18,7 +19,10 @@ void _start(UEFIBootData* uefiBootData) {
     gdtDescriptor.limit = sizeof(GDT) - 1;
     gdtDescriptor.base = (uint64_t)&G_DefaultGDT;
     LoadGDT(&gdtDescriptor);
-    print("Loaded the GDT Table!\n");
+    print("Loaded the GDT Table\n");
 
-    while (true);
+    InitializeVirtMemory(uefiBootData);
+    print("Initialized Virtual Memory\n");
+
+    while(true) { asm ("hlt"); }
 }
