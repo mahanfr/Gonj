@@ -31,7 +31,7 @@ typedef struct {
     uint8_t commandFIS[64];
     uint8_t atapiCommand[16];
     uint8_t rsv[48];
-    HBAPRDTEntry prdtEntry[];
+    HBAPRDTEntry* prdtEntry;
 } HBACommandTable;
 
 typedef struct {

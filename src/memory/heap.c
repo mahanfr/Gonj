@@ -18,14 +18,14 @@ void MEM_InitializeHeap(void *heapAddress, size_t pageCount) {
     }
 
     size_t heapLenght = pageCount * MEM_FRAME_SIZE;
-    g_HeapStart = heapAddress; 
+    g_HeapStart = heapAddress;
     g_HeapEnd = (void*)((size_t)heapAddress + heapLenght);
     HeapSegHdr* startSeg = (HeapSegHdr*)heapAddress;
     startSeg->lenght = heapLenght - sizeof(HeapSegHdr);
     startSeg->next = NULL;
     startSeg->last = NULL;
     startSeg->free = true;
-    g_LastHdr = startSeg; 
+    g_LastHdr = startSeg;
 }
 
 void MEM_Free(void* addr) {
@@ -42,7 +42,7 @@ void* MEM_Malloc(size_t size) {
     }
 
     if (size == 0) return NULL;
-    
+
     HeapSegHdr* currentSeg = (HeapSegHdr*) g_HeapStart;
     while (true) {
         if(currentSeg->free) {
@@ -85,22 +85,15 @@ void MEM_ExpandHeap(size_t lenght) {
     MEM_HeapSegHdrCombineBackward(newSegment);
 }
 
-HeapSegHdr* MEM_HeapSegHdrSplit(HeapSegHdr* hshdr, size_t splitLenght) {
-    if(splitLenght < 0x10) return NULL;
-    int64_t splitSeqLenght = hshdr->lenght - splitLenght - sizeof(HeapSegHdr);
-    if (splitSeqLenght < 0x10) return NULL;
-
-    HeapSegHdr* newSplitHdr = (HeapSegHdr*)((size_t) hshdr + splitLenght + sizeof(HeapSegHdr));
-    hshdr->next->last = newSplitHdr;
-    newSplitHdr->next = hshdr->next;
-    hshdr->next = newSplitHdr;
-    newSplitHdr->last = hshdr;
-    newSplitHdr->lenght = splitLenght;
-    newSplitHdr->free = hshdr->free;
-    hshdr->lenght = splitLenght;
-
-    if(g_LastHdr == hshdr) g_LastHdr = newSplitHdr;
-    return newSplitHdr;
+HeapSegHdr* MEM_HeapSegHdrSplit(HeapSegHdr* h, size_t len) {
+    if (h->lenght < len + sizeof(HeapSegHdr) + 0x10) return NULL;
+    HeapSegHdr* n = (HeapSegHdr*)((size_t)h + sizeof(HeapSegHdr) + len);
+    n->lenght = h->lenght - len - sizeof(HeapSegHdr);
+    n->free = h->free; n->last = h; n->next = h->next;
+    if (h->next) h->next->last = n;
+    h->next = n; h->lenght = len;
+    if (g_LastHdr == h) g_LastHdr = n;
+    return n;
 }
 
 void MEM_HeapSegHdrCombineForward(HeapSegHdr* hshdr) {

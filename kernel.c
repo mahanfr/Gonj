@@ -6,6 +6,7 @@
 #include "src/gdt/gdt.h"
 #include "src/kernel_init.h"
 #include "src/memory/heap.h"
+#include "src/io/io.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -33,6 +34,12 @@ void _start(UEFIBootData* uefiBootData) {
 
     (void) InitializeACPI(uefiBootData);
     print("Initialized ACPI\n");
+
+    IO_OutByte(INT_PIC1_DATA, 0b11111000);
+    IO_OutByte(INT_PIC2_DATA, 0b11101111);
+    asm("sti");
+
+    print("Kernel Initialized.\n");
 
     while(true) { asm ("hlt"); }
 }

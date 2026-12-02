@@ -1,12 +1,15 @@
 #include "idt.h"
 #include <stdint.h>
 #include "../paging/page_frame_allocator.h"
+#include "../memory.h"
 
 static IDTR g_idtr;
 
 void IDT_InitInterruptTable(void) {
     g_idtr.size = 0x0FFF;
-    g_idtr.offset = (uint64_t) PFA_RequestPage();
+    void* page = PFA_RequestPage();
+    MEM_Set64(page, 0, 4096);
+    g_idtr.offset = (uint64_t) page;
 }
 
 IDTR IDT_GetInterruptTable(void) {

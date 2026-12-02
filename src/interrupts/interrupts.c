@@ -6,25 +6,61 @@
 #include "../userinput/keyboard.h"
 #include "../scheduling/pit.h"
 
-__attribute__((interrupt)) void INT_PageFaultHandler(struct InterruptFrame* frame) {
-    (void) frame;
-    Panic("Page Fault Detected!");
-    while(true);
+static uint8_t PIC_ReadISR(uint16_t cmdPort) {
+    // OCW3: read In-Service Register
+    IO_OutByte(cmdPort, 0x0B);
+    return IO_InByte(cmdPort);
 }
 
-__attribute__((interrupt)) void INT_DoubleFaultHandler(struct InterruptFrame *frame) {
-    (void) frame;
-    Panic("Double Fault Detected!");
-    while(true);
+static inline uint64_t ReadCR2(void) {
+    uint64_t v;
+    asm volatile("mov %%cr2, %0" : "=r"(v));
+    return v;
 }
 
-__attribute__((interrupt)) void INT_GPFaultHandler(struct InterruptFrame* frame) {
+// IRQ7
+__attribute__((interrupt)) void INT_SpuriousMaster(InterruptFrame* frame) {
     (void) frame;
-    Panic("General Protection Fault Detected!");
-    while(true);
+    if (PIC_ReadISR(INT_PIC1_COMMAND) & 0x80) {
+        // real IRQ7 -> EOI
+        INT_PIC_EndMaster();
+    }
+    // spurious -> no EOI
 }
 
-__attribute__((interrupt)) void INT_KeyboardIntHandler(struct InterruptFrame* frame) {
+// IRQ15
+__attribute__((interrupt)) void INT_SpuriousSlave(InterruptFrame* frame) {
+    (void) frame;
+    if (PIC_ReadISR(INT_PIC2_COMMAND) & 0x80) {
+        // real IRQ15 -> EOI both
+        INT_PIC_EndSlave();
+    } else {
+        // spurious -> only master gets EOI
+        INT_PIC_EndMaster();
+    }
+}
+
+__attribute__((interrupt)) void INT_UnhandledException(InterruptFrame* frame) {
+    PanicFault("Unhandled CPU exception", frame, 0, 0);
+}
+
+__attribute__((interrupt)) void INT_UnhandledExceptionErr(InterruptFrame* frame, uint64_t err) {
+    PanicFault("Unhandled CPU exception (with error code)", frame, err, 0);
+}
+
+__attribute__((interrupt)) void INT_PageFaultHandler(InterruptFrame* frame, uint64_t err) {
+    PanicFault("Page Fault", frame, err, ReadCR2());
+}
+
+__attribute__((interrupt)) void INT_DoubleFaultHandler(InterruptFrame* frame, uint64_t err) {
+    PanicFault("Double Fault", frame, err, 0);
+}
+
+__attribute__((interrupt)) void INT_GPFaultHandler(InterruptFrame* frame, uint64_t err) {
+    PanicFault("General Protection Fault", frame, err, 0);
+}
+
+__attribute__((interrupt)) void INT_KeyboardIntHandler(InterruptFrame* frame) {
     uint8_t scan_code = IO_InByte(0x60);
 
     UI_Handle_Keyboard(scan_code);
@@ -32,7 +68,7 @@ __attribute__((interrupt)) void INT_KeyboardIntHandler(struct InterruptFrame* fr
     INT_PIC_EndMaster();
 }
 
-__attribute__((interrupt)) void INT_PIT_Handler(struct InterruptFrame* frame) {
+__attribute__((interrupt)) void INT_PIT_Handler(InterruptFrame* frame) {
     PIT_Tick();
     INT_PIC_EndMaster();
 }
@@ -55,7 +91,7 @@ void INT_PIC_Remap(uint32_t offset1, uint32_t offset2) {
     uint8_t a1,a2;
     a1 = IO_InByte(INT_PIC1_DATA);
     IO_Wait();
-    a1 = IO_InByte(INT_PIC2_DATA);
+    a2 = IO_InByte(INT_PIC2_DATA);
     IO_Wait();
 
     IO_OutByte(INT_PIC1_COMMAND, INT_ICW1_INIT | INT_ICW1_ICW4);

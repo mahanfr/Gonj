@@ -50,7 +50,7 @@ void PFA_InitEfiMemoryMap(EFIMemoryDescriptor *mmap, size_t desc_entries, size_t
         }
     }
     ReservePages(0, 0x100);
-    PFA_LockPages(&g_pageBitmap.buffer, g_pageBitmap.size / MEM_FRAME_SIZE + 1);
+    PFA_LockPages(g_pageBitmap.buffer, g_pageBitmap.size / MEM_FRAME_SIZE + 1);
 }
 
 void* PFA_RequestPage(void) {

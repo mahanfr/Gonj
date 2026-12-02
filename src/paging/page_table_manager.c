@@ -12,11 +12,12 @@ void PTM_Create(PageTable* PLM4Address) {
     g_pageTableManager.PML4 = PLM4Address;
 }
 
-void PTM_MapMemory(void* virtualMemory, void* physicalMemory) {
-    PageMapIndexer* indexer = PMI_Create((uint64_t) virtualMemory);
+
+void PTM_MapMemoryEx(void* virtualMemory, void* physicalMemory, bool uncached) {
+    PageMapIndexer indexer = PMI_Create((uint64_t) virtualMemory);
     PageDirEntry pde;
 
-    pde = g_pageTableManager.PML4->entries[indexer->PDP_i];
+    pde = g_pageTableManager.PML4->entries[indexer.PML4_i];
     PageTable* pdp;
     if(!PDE_GetFlag(&pde, PT_PRESENT)) {
         pdp = (PageTable*) PFA_RequestPage();
@@ -24,12 +25,12 @@ void PTM_MapMemory(void* virtualMemory, void* physicalMemory) {
         PDE_SetAddress(&pde, (uint64_t) pdp >> 12);
         PDE_SetFlag(&pde, PT_PRESENT, true);
         PDE_SetFlag(&pde, PT_READWRITE, true);
-        g_pageTableManager.PML4->entries[indexer->PDP_i] = pde;
+        g_pageTableManager.PML4->entries[indexer.PML4_i] = pde;
     } else {
         pdp = (PageTable*)((uint64_t)PDE_GetAddress(&pde) << 12);
     }
 
-    pde = pdp->entries[indexer->PD_i];
+    pde = pdp->entries[indexer.PDP_i];
     PageTable* pd;
     if(!PDE_GetFlag(&pde, PT_PRESENT)) {
         pd = (PageTable*) PFA_RequestPage();
@@ -37,12 +38,12 @@ void PTM_MapMemory(void* virtualMemory, void* physicalMemory) {
         PDE_SetAddress(&pde, (uint64_t) pd >> 12);
         PDE_SetFlag(&pde, PT_PRESENT, true);
         PDE_SetFlag(&pde, PT_READWRITE, true);
-        pdp->entries[indexer->PD_i] = pde;
+        pdp->entries[indexer.PDP_i] = pde;
     } else {
         pd = (PageTable*)((uint64_t)PDE_GetAddress(&pde) << 12);
     }
 
-    pde = pd->entries[indexer->PT_i];
+    pde = pd->entries[indexer.PD_i];
     PageTable* pt;
     if(!PDE_GetFlag(&pde, PT_PRESENT)) {
         pt = (PageTable*) PFA_RequestPage();
@@ -50,14 +51,21 @@ void PTM_MapMemory(void* virtualMemory, void* physicalMemory) {
         PDE_SetAddress(&pde, (uint64_t) pt >> 12);
         PDE_SetFlag(&pde, PT_PRESENT, true);
         PDE_SetFlag(&pde, PT_READWRITE, true);
-        pd->entries[indexer->PT_i] = pde;
+        pd->entries[indexer.PD_i] = pde;
     } else {
         pt = (PageTable*)((uint64_t)PDE_GetAddress(&pde) << 12);
     }
 
-    pde = pt->entries[indexer->P_i];
+    pde = pt->entries[indexer.PT_i];
     PDE_SetAddress(&pde, (uint64_t) physicalMemory >> 12);
     PDE_SetFlag(&pde, PT_PRESENT, true);
     PDE_SetFlag(&pde, PT_READWRITE, true);
-    pt->entries[indexer->P_i] = pde;
+    if (uncached) {
+        PDE_SetFlag(&pde, PT_CACHEDISABLED, true);
+        PDE_SetFlag(&pde, PT_WRITETHROUGH,  true);
+    }
+    pt->entries[indexer.PT_i] = pde;
+    asm volatile("invlpg (%0)":: "r" (virtualMemory): "memory");
 }
+
+void PTM_MapMemory(void* v, void* p) { PTM_MapMemoryEx(v, p, false); }

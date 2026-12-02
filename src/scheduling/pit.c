@@ -22,9 +22,10 @@ void PIT_SetDivisor(uint16_t divisor) {
 
     g_Divisor = divisor;
 
+    IO_OutByte(0x43, 0x36);
     IO_OutByte(0x40, (uint8_t)(divisor & 0x00ff));
     IO_Wait();
-    IO_OutByte(0x40, (uint8_t)(divisor & 0xff00) >> 8);
+    IO_OutByte(0x40, (uint8_t)((divisor & 0xff00) >> 8));
 }
 
 uint64_t PIT_GetFrequency(void) {

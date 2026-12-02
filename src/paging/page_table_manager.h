@@ -8,6 +8,7 @@ typedef struct {
 
 void PTM_Create(PageTable* PLM4Address);
 
+void PTM_MapMemoryEx(void* virt, void* phys, bool uncached);
 void PTM_MapMemory(void* virtualMemory, void* physicalMemory);
 
 #endif

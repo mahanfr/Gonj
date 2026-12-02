@@ -1,15 +1,10 @@
 #include "page_map_indexer.h"
 
-PageMapIndexer* PMI_Create(uint64_t virtualAddress) {
-    PageMapIndexer* pmi = {0};
-    virtualAddress >>= 12;
-    pmi->P_i = virtualAddress & 0x1ff;
-    virtualAddress >>= 9;
-    pmi->PT_i = virtualAddress & 0x1ff;
-    virtualAddress >>= 9;
-    pmi->PD_i = virtualAddress & 0x1ff;
-    virtualAddress >>= 9;
-    pmi->PDP_i = virtualAddress & 0x1ff;
-
-    return pmi;
+PageMapIndexer PMI_Create(uint64_t va) {
+    PageMapIndexer p;
+    va >>= 12;  p.PT_i   = va & 0x1ff;
+    va >>=  9;  p.PD_i   = va & 0x1ff;
+    va >>=  9;  p.PDP_i  = va & 0x1ff;
+    va >>=  9;  p.PML4_i = va & 0x1ff;
+    return p;
 }

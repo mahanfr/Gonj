@@ -1,4 +1,7 @@
 #include "kernel_init.h"
+#include "interrupts/interrupt_handler.h"
+#include "interrupts/interrupts.h"
+#include "io/io.h"
 #include "paging/page_frame_allocator.h"
 #include "paging/paging.h"
 #include "paging/page_table_manager.h"
@@ -47,17 +50,31 @@ void InitializeVirtMemory(UEFIBootData* uefiBootData) {
 void InitializeInterrupts(void) {
     IDT_InitInterruptTable();
 
-    INTH_SetInterruptHandler(0xE, (uint64_t) INT_PageFaultHandler);
-    INTH_SetInterruptHandler(0x8, (uint64_t) INT_DoubleFaultHandler);
-    INTH_SetInterruptHandler(0xD, (uint64_t) INT_GPFaultHandler);
-    INTH_SetInterruptHandler(0x21, (uint64_t) INT_KeyboardIntHandler);
+    for (int v = 0; v < 32; v++)
+        INTH_SetInterruptHandler((uint8_t) v, (uint64_t) INT_UnhandledException);
+
+    static const uint8_t errVectors[] = {8, 10, 11, 12, 13, 14, 17, 21, 29, 30};
+    for (int i = 0; i < sizeof(errVectors); i++)
+        INTH_SetInterruptHandler(errVectors[i], (uint64_t) INT_UnhandledExceptionErr);
+
+    INTH_SetInterruptHandler(0x27, (uint64_t) INT_SpuriousMaster);
+    INTH_SetInterruptHandler(0x2F, (uint64_t) INT_SpuriousSlave);
+
+    INTH_SetInterruptHandler(0xE,  (uint64_t) INT_PageFaultHandler);
+    INTH_SetInterruptHandler(0x8,  (uint64_t) INT_DoubleFaultHandler);
+    INTH_SetInterruptHandler(0xD,  (uint64_t) INT_GPFaultHandler);
     INTH_SetInterruptHandler(0x20, (uint64_t) INT_PIT_Handler);
-    PIT_SetDivisor(2000);
+    INTH_SetInterruptHandler(0x21, (uint64_t) INT_KeyboardIntHandler);
 
     IDTR idtr = IDT_GetInterruptTable();
-    asm("lidt %0" :: "m" (idtr));
+    asm volatile("lidt %0" :: "m" (idtr));
 
     INT_PIC_Remap(0x20, 0x28);
+    // unmask IRQ0 + IRQ1 only
+    IO_OutByte(INT_PIC1_DATA, 0xFC);
+    IO_OutByte(INT_PIC2_DATA, 0xFF);
+    PIT_SetDivisor(2000);
+    asm volatile("sti");
 }
 
 void InitializeACPI(UEFIBootData* uefiBootData) {
