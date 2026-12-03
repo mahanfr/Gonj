@@ -33,7 +33,7 @@ void _start(UEFIBootData* uefiBootData) {
     print("Initialized Interrupts\n");
 
     (void) InitializeACPI(uefiBootData);
-    print("Initialized ACPI\n");
+     print("Initialized ACPI\n");
 
     IO_OutByte(INT_PIC1_DATA, 0b11111000);
     IO_OutByte(INT_PIC2_DATA, 0b11101111);

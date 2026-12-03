@@ -8,43 +8,74 @@
 #include "memory.h"
 #include "pci/acpi.h"
 #include "pci/pci.h"
+#include "graphics/basic_graphics.h"
+#include "panic.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
 
+static uint64_t AlignDown(uint64_t v, uint64_t a) { return v & ~(a - 1); }
+static uint64_t AlignUp(uint64_t v, uint64_t a)   { return (v + a - 1) & ~(a - 1); }
+static void MapOrPanic(uint64_t virt, uint64_t phys) {
+    if (!PTM_MapMemory((void*) virt, (void*) phys)) {
+        Panic("Out of memory while building the page tables");
+    }
+}
+
 void InitializeVirtMemory(UEFIBootData* uefiBootData) {
     // Init PageFrame Memory Mapping
-    (void) PFA_InitEfiMemoryMap(
-            uefiBootData->mMap,
-            uefiBootData->mMapEntries,
-            uefiBootData->mMapDescSize);
+    if (!PFA_InitEfiMemoryMap(uefiBootData->mMap, uefiBootData->mMapEntries, uefiBootData->mMapDescSize)) {
+        Panic("Page frame allocator init failed (no room for the bitmap)");
+    }
 
     // Locking Kernels location in memory
-    uint64_t kernelSize = (uint64_t)&_KernelEnd - (uint64_t)&_KernelStart;
-    uint64_t kernelPages = (uint64_t)(kernelSize / MEM_FRAME_SIZE) + 1;
-    PFA_LockPages(&_KernelStart, kernelPages);
-    PFA_LockPages(uefiBootData->frameBuffer->baseAddress,
-            uefiBootData->frameBuffer->bufferSize / MEM_FRAME_SIZE + 1);
+    // uint64_t kernelSize = (uint64_t)&_KernelEnd - (uint64_t)&_KernelStart;
+    // uint64_t kernelPages = (uint64_t)(kernelSize / MEM_FRAME_SIZE) + 1;
+    // PFA_LockPages(&_KernelStart, kernelPages);
+    // PFA_LockPages(uefiBootData->frameBuffer->baseAddress,
+    //         uefiBootData->frameBuffer->bufferSize / MEM_FRAME_SIZE + 1);
+    PFA_LockRange((uint64_t) &_KernelStart, (uint64_t) &_KernelEnd - (uint64_t) &_KernelStart);
+    PFA_LockRange((uint64_t) uefiBootData->frameBuffer->baseAddress, uefiBootData->frameBuffer->bufferSize);
+
 
     // Create a PageTableManager
-    PageTable* PML4 = (PageTable*) PFA_RequestPage();
-    MEM_Set64(PML4, 0, MEM_FRAME_SIZE);
-    (void) PTM_Create(PML4);
+    PageTable* pml4 = (PageTable*) PFA_RequestPage();
+    // MEM_Set64(PML4, 0, MEM_FRAME_SIZE);
+    // (void) PTM_Create(PML4);
+    if (pml4 == NULL) Panic("No memory for PML4");
+    MEM_Set(pml4, 0, MEM_FRAME_SIZE);
+    PTM_Create(pml4);
 
     // Map All the Pages of Memory to thire Virtual Memory
-    uint64_t memorySize = MEM_GetTotalSize(uefiBootData->mMap,
-            uefiBootData->mMapEntries, uefiBootData->mMapDescSize);
-    for(uint64_t i = 0; i < memorySize; i+= MEM_FRAME_SIZE) {
-        PTM_MapMemory((void*)i, (void*)i);
+    // uint64_t memorySize = MEM_GetTotalSize(uefiBootData->mMap,
+    //         uefiBootData->mMapEntries, uefiBootData->mMapDescSize);
+    // for(uint64_t i = 0; i < memorySize; i+= MEM_FRAME_SIZE) {
+    //     PTM_MapMemory((void*)i, (void*)i);
+    // }
+    uint64_t top = AlignUp(
+        MEM_GetHighestAddress(uefiBootData->mMap, uefiBootData->mMapEntries, uefiBootData->mMapDescSize),
+        PTM_LARGE_PAGE_SIZE);
+
+    for (uint64_t a = 0; a < PTM_LARGE_PAGE_SIZE; a += MEM_FRAME_SIZE) {
+        MapOrPanic(a, a);
+    }
+    for (uint64_t a = PTM_LARGE_PAGE_SIZE; a < top; a += PTM_LARGE_PAGE_SIZE) {
+        if (!PTM_MapLargePage((void*) a, (void*) a)) Panic("Failed to map RAM");
     }
     // Map All the Pages of Memory to thire Virtual Memory
-    for(uint64_t i = (uint64_t) uefiBootData->frameBuffer->baseAddress;
-            i < (uint64_t)uefiBootData->frameBuffer->baseAddress + uefiBootData->frameBuffer->bufferSize;
-            i+= MEM_FRAME_SIZE) {
-        PTM_MapMemory((void*)i, (void*)i);
+    // for(uint64_t i = (uint64_t) uefiBootData->frameBuffer->baseAddress;
+    //         i < (uint64_t)uefiBootData->frameBuffer->baseAddress + uefiBootData->frameBuffer->bufferSize;
+    //         i+= MEM_FRAME_SIZE) {
+    //     PTM_MapMemory((void*)i, (void*)i);
+    // }
+    uint64_t fbStart = AlignDown((uint64_t) uefiBootData->frameBuffer->baseAddress, MEM_FRAME_SIZE);
+    uint64_t fbEnd = AlignUp((uint64_t) uefiBootData->frameBuffer->baseAddress +
+                             uefiBootData->frameBuffer->bufferSize, MEM_FRAME_SIZE);
+    for (uint64_t a = fbStart; a < fbEnd; a += MEM_FRAME_SIZE) {
+        MapOrPanic(a, a);
     }
 
-    asm("mov %0, %%cr3" :: "r" (PML4));
+    asm("mov %0, %%cr3" :: "r" (pml4): "memory");
 }
 
 void InitializeInterrupts(void) {
@@ -78,8 +109,14 @@ void InitializeInterrupts(void) {
 }
 
 void InitializeACPI(UEFIBootData* uefiBootData) {
-    SDTHeader* xsdt = (SDTHeader*)(uefiBootData->rsdp->XSDTAddress);
-    MCFGHeader* mcfg = (MCFGHeader*) ACPI_FindTable(xsdt, (char*) "MCFG");
-
+    if (!ACPI_ValidateRSDP(uefiBootData->rsdp)) {
+        print("ACPI: Invalid RSDP\n");
+        return;
+    }
+    MCFGHeader* mcfg = (MCFGHeader*) ACPI_FindTable(uefiBootData->rsdp, "MCFG");
+    if (mcfg == NULL) {
+        print("ACPI: MCFG table not found\n");
+        return;
+    }
     PCI_EnumeratePCI(mcfg);
 }

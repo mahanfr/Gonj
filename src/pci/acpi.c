@@ -1,24 +1,72 @@
 #include "acpi.h"
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include "../memory.h"
 
-static bool StrEq(char* str1, char* str2, uint32_t lenght) {
-    for (uint32_t i = 0; i < lenght; i++) {
-        if(str1[i] != str2[i]) {
-            return false;
-        }
+#define ACPI_MAX_TABLE_LEN (16u * 1024u * 1024u)
+
+static bool SumIsZero(const void* data, size_t len) {
+    const uint8_t* p = (const uint8_t*) data;
+    uint8_t sum = 0;
+    for (size_t i=0; i < len; i++) sum = (uint8_t) (sum + p[i]);
+    return sum == 0;
+}
+
+static bool SigEq(const unsigned char* sig, const char* expected, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (sig[i] != (unsigned char) expected[i]) return false;
     }
     return true;
 }
 
-void* ACPI_FindTable(SDTHeader* sdtHeader, char* signature) {
-    int entries = (sdtHeader->lenght - sizeof(SDTHeader)) / 8;
-
-    for (int i = 0; i < entries; i++) {
-        SDTHeader* header = (SDTHeader*)*(uint64_t*)((uint64_t) sdtHeader + sizeof(SDTHeader) + (i*8));
-        if(StrEq((char*) header->signature, signature, 4)) {
-            return header;
-        }
+bool ACPI_ValidateRSDP(const RSDP2* rsdp) {
+    if (rsdp == NULL) return false;
+    if (!SigEq(rsdp->signature, "RSD PTR ", 8)) return false;
+    if (!SumIsZero(rsdp, 20)) return false;
+    if (rsdp->revision >= 2) {
+        if (rsdp->length < sizeof(RSDP2))   return false;
+        if (!SumIsZero(rsdp, rsdp->length)) return false;
     }
-    return 0;
+    return true;
+}
+
+static const SDTHeader* ValidateSDT(uint64_t address, const char* signature) {
+    if (address == 0) return NULL;
+    const SDTHeader* h = (const SDTHeader*) address;
+
+    if (h->lenght < sizeof(SDTHeader) || h->lenght > ACPI_MAX_TABLE_LEN) return NULL;
+    if (signature != NULL && !SigEq(h->signature, signature, 4)) return NULL;
+    if (!SumIsZero(h, h->lenght)) return NULL;
+    return h;
+}
+
+void* ACPI_FindTable(const RSDP2* rsdp, const char* signature) {
+    if (!ACPI_ValidateRSDP(rsdp)) return NULL;
+
+    const SDTHeader* root = NULL;
+    size_t entrySize = 8;
+    if (rsdp->revision >= 2)
+        root = ValidateSDT(rsdp->XSDTAddress, "XSDT");
+
+    if (root == NULL) {
+        root = ValidateSDT(rsdp->RSDTAddress, "RSDT");
+        entrySize = 4;
+    }
+    if (root == NULL) return NULL;
+
+    size_t count = (root->lenght - sizeof(SDTHeader)) / entrySize;
+    const uint8_t* entries = (const uint8_t*) root + sizeof(SDTHeader);
+    for (size_t i = 0; i < count; i++) {
+        uint64_t address = 0;
+        memcpy(&address, entries + i * entrySize, entrySize);
+        if (address == 0) continue;
+
+        const SDTHeader* h = (const SDTHeader*) address;
+        if (!SigEq(h->signature, signature, 4)) continue;
+        if (h->lenght < sizeof(SDTHeader) || h->lenght > ACPI_MAX_TABLE_LEN) continue;
+        if (!SumIsZero(h, h->lenght)) continue;
+        return (void*) h;
+    }
+    return NULL;
 }

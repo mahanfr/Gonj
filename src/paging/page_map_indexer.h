@@ -2,6 +2,7 @@
 #define PAGE_MAP_INDEXER_HEADER
 
 #include <stdint.h>
+
 typedef struct {
     uint64_t PML4_i; // Page Map Level 4
     uint64_t  PDP_i; // Page Directory Pointer

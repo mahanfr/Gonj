@@ -4,6 +4,7 @@
 #include <stdint.h>
 #define STB_SPRINTF_IMPLEMENTATION
 #include "../stb_sprintf.h"
+#define STB_SPRINTF_NOFLOAT
 #include "../memory.h"
 
 #include <stdarg.h>
@@ -112,7 +113,7 @@ void print(const char* fmt, ...) {
     va_list va;
     char str[512];
     va_start(va, fmt);
-    stbsp_vsprintf(str, fmt, va);
+    stbsp_vsnprintf(str, 512, fmt, va);
     va_end(va);
     char* chr = str;
     while (*chr != 0) {

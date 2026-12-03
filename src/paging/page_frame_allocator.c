@@ -2,145 +2,123 @@
 #include "../memory.h"
 #include "../common/uefi_memory.h"
 #include "../utils/bitmap.h"
+#include <stddef.h>
 #include <stdint.h>
-#include <stdbool.h>
 
-static uint64_t g_freeMemory;
-static uint64_t g_reservedMemory;
-static uint64_t g_usedMemory;
-static bool g_initialized = false;
-static Bitmap g_pageBitmap;
-static uint64_t g_lastReservedPage = 0;
+#define EFI_CONVENTIONAL_MEMORY 7
+#define LOW_MEMORY_BYTES (1024ULL * 1024ULL)
 
-static void InitBitmap(size_t bitmap_size, void* bufferAddress);
-static void ReservePage(void* address);
-static void ReservePages(void* address, uint64_t pageCount);
-static void UnreservePage(void* address);
-static void UnreservePages(void* address, uint64_t pageCount);
+static Bitmap   g_bitmap;
+static uint64_t g_bitmapPhys;
+static uint64_t g_bitmapPages;
+static uint64_t g_totalPages;
+static uint64_t g_freePages;
+static uint64_t g_usedPages;
+static uint64_t g_reservedPages;
+static uint64_t g_hint;
+static uint64_t g_initialized = false;
 
-void PFA_InitEfiMemoryMap(EFIMemoryDescriptor *mmap, size_t desc_entries, size_t desc_size) {
-    if (g_initialized) return;
+bool PFA_InitEfiMemoryMap(EFIMemoryDescriptor *mmap, size_t entries, size_t descSize) {
+    if (g_initialized) return true;
+
+    uint64_t top = MEM_GetHighestAddress(mmap, entries, descSize);
+    g_totalPages = top / MEM_FRAME_SIZE;
+    if (g_totalPages == 0) return false;
+
+    uint64_t bitmapBytes = ((g_totalPages + 63) / 64) * 8;
+    g_bitmapPages = (bitmapBytes + MEM_FRAME_SIZE - 1) / MEM_FRAME_SIZE;
+
+    uint64_t bitmapAddr = 0;
+    for (size_t i = 0; i < entries; i++) {
+        const EFIMemoryDescriptor* d =
+            (const EFIMemoryDescriptor*) ((const uint8_t*) mmap + i * descSize);
+        if (d->type != EFI_CONVENTIONAL_MEMORY) continue;
+        uint64_t start = (uint64_t) d->physAddr;
+        if (start < LOW_MEMORY_BYTES) continue;
+        if (d->numPages < g_bitmapPages) continue;
+        bitmapAddr = start;
+        break;
+    }
+    if (bitmapAddr == 0) return false;
+
+    g_bitmapPhys = bitmapAddr;
+    g_bitmap.buffer = (uint8_t*) bitmapAddr;
+    g_bitmap.size = bitmapBytes;
+
+    MEM_Set(g_bitmap.buffer, 0xFF, bitmapBytes);
+
+    for (size_t i=0; i < entries; i++) {
+        const EFIMemoryDescriptor* d =
+            (const EFIMemoryDescriptor*) ((const uint8_t*) mmap + i * descSize);
+        if (d->type != EFI_CONVENTIONAL_MEMORY) continue;
+        Bitmap_SetRange(&g_bitmap, (uint64_t) d->physAddr / MEM_FRAME_SIZE, d->numPages, false);
+    }
+
+    Bitmap_SetRange(&g_bitmap, 0, LOW_MEMORY_BYTES / MEM_FRAME_SIZE, true);
+    Bitmap_SetRange(&g_bitmap, g_bitmapPhys / MEM_FRAME_SIZE, g_bitmapPages, true);
+
+    g_freePages = Bitmap_CountClear(&g_bitmap);
+    g_usedPages = 0;
+    g_reservedPages = g_totalPages - g_freePages;
+    g_hint = 0;
     g_initialized = true;
-
-    void* largest_free_mem = NULL;
-    size_t largest_free_mem_size = 0;
-
-    for(size_t i = 0; i < desc_entries; i++) {
-        EFIMemoryDescriptor* desc = (EFIMemoryDescriptor*)((uint64_t)mmap + (i * desc_size));
-        if (desc->type == 7) {
-            if(desc->numPages * MEM_FRAME_SIZE > largest_free_mem_size) {
-                largest_free_mem = desc->physAddr;
-                largest_free_mem_size = desc->numPages * MEM_FRAME_SIZE;
-            }
-        }
-    }
-
-    uint64_t total_memory_size = MEM_GetTotalSize(mmap, desc_entries, desc_size);
-    g_freeMemory = total_memory_size;
-    uint64_t bitmap_size = (total_memory_size / (MEM_FRAME_SIZE * 8)) + 1;
-
-    InitBitmap(bitmap_size, largest_free_mem);
-
-    ReservePages(0, (total_memory_size / MEM_FRAME_SIZE) + 1);
-    for(size_t i = 0; i < desc_entries; i++) {
-        EFIMemoryDescriptor* desc = (EFIMemoryDescriptor*)
-            ((uint64_t)mmap + (i * desc_size));
-        if(desc->type == 7) {
-            UnreservePages(desc->physAddr, desc->numPages);
-        }
-    }
-    ReservePages(0, 0x100);
-    PFA_LockPages(g_pageBitmap.buffer, g_pageBitmap.size / MEM_FRAME_SIZE + 1);
+    return true;
 }
 
 void* PFA_RequestPage(void) {
-    for(uint64_t index = g_lastReservedPage; index < g_pageBitmap.size * 8; index++) {
-        if (Bitmap_Get(&g_pageBitmap, index) == true) continue;
-        PFA_LockPage((void*) (index * MEM_FRAME_SIZE));
-        g_lastReservedPage = index;
-        return (void*)(index * MEM_FRAME_SIZE);
-    }
-    return NULL;
+    int64_t index = Bitmap_FindFirstClear(&g_bitmap, g_hint);
+    if (index < 0 && g_hint != 0) index = Bitmap_FindFirstClear(&g_bitmap, 0);
+    if (index < 0) return NULL;
+
+    Bitmap_Set(&g_bitmap, (uint64_t) index, true);
+    g_hint = (uint64_t) index;
+    g_freePages --;
+    g_usedPages ++;
+    return (void*) ((uint64_t) index * MEM_FRAME_SIZE);
 }
 
 void PFA_LockPage(void* address) {
     uint64_t index = (uint64_t) address / MEM_FRAME_SIZE;
-    if(Bitmap_Get(&g_pageBitmap, index)) return;
-    if(Bitmap_Set(&g_pageBitmap, index, true)) {
-        g_freeMemory -= MEM_FRAME_SIZE;
-        g_usedMemory += MEM_FRAME_SIZE;
-    }
+    if (index >= g_totalPages || Bitmap_Get(&g_bitmap, index)) return;
+    Bitmap_Set(&g_bitmap, index, true);
+    g_freePages --;
+    g_usedPages ++;
 }
 
 void PFA_LockPages(void* address, uint64_t pageCount) {
     for (uint64_t i=0; i < pageCount; i++) {
-        PFA_LockPage((void*)((uint64_t)address + (i * MEM_FRAME_SIZE)));
+        PFA_LockPage((void*)((uint64_t) address + i * MEM_FRAME_SIZE));
     }
 }
 
+void PFA_LockRange(uint64_t address, uint64_t bytes) {
+    uint64_t first = address & ~(uint64_t) (MEM_FRAME_SIZE - 1);
+    uint64_t end = (address + bytes + MEM_FRAME_SIZE - 1) & ~(uint64_t) (MEM_FRAME_SIZE - 1);
+    PFA_LockPages((void*) first, (end - first)/ MEM_FRAME_SIZE);
+}
+
 void PFA_FreePage(void* address) {
-    uint64_t index = (uint64_t) address / MEM_FRAME_SIZE;
-    if(!Bitmap_Get(&g_pageBitmap, index)) return;
-    if(Bitmap_Set(&g_pageBitmap, index, false)){
-        g_freeMemory += MEM_FRAME_SIZE;
-        g_usedMemory -= MEM_FRAME_SIZE;
-        if (g_lastReservedPage > index) g_lastReservedPage = index;
-    }
+    uint64_t addr = (uint64_t) address;
+    uint64_t index = addr / MEM_FRAME_SIZE;
+
+    if (index >= g_totalPages) return;
+    if (addr < LOW_MEMORY_BYTES) return;
+    if (addr >= g_bitmapPhys && addr < g_bitmapPhys + g_bitmapPages * MEM_FRAME_SIZE) return;
+    if (!Bitmap_Get(&g_bitmap, index)) return;
+
+    Bitmap_Set(&g_bitmap, index, false);
+    g_freePages++;
+    g_usedPages--;
+    if (index < g_hint) g_hint = index;
 }
 
 void PFA_FreePages(void* address, uint64_t pageCount) {
     for(uint64_t i=0;i < pageCount; i++) {
-        PFA_FreePage((void*)((uint64_t)address + (i * MEM_FRAME_SIZE)));
+        PFA_FreePage((void*)((uint64_t)address + i * MEM_FRAME_SIZE));
     }
 }
 
-uint64_t PFA_GetFreeMemorySize(void) {
-    return g_freeMemory;
-}
-
-uint64_t PFA_GetUsedMemorySize(void) {
-    return g_usedMemory;
-}
-
-uint64_t PFA_GetReservedMemorySize(void) {
-    return g_reservedMemory;
-}
-
-static void InitBitmap(size_t bitmap_size, void* bufferAddress) {
-    g_pageBitmap.size = bitmap_size;
-    g_pageBitmap.buffer = (uint8_t*) bufferAddress;
-
-    MEM_Set64(g_pageBitmap.buffer, 0 , g_pageBitmap.size);
-}
-
-static void UnreservePage(void* address) {
-    uint64_t index = (uint64_t) address / MEM_FRAME_SIZE;
-    if(!Bitmap_Get(&g_pageBitmap, index)) return;
-    if(Bitmap_Set(&g_pageBitmap, index, false)) {
-        g_freeMemory += MEM_FRAME_SIZE;
-        g_reservedMemory -= MEM_FRAME_SIZE;
-        if (g_lastReservedPage > index) g_lastReservedPage = index;
-    }
-}
-
-static void UnreservePages(void* address, uint64_t pageCount) {
-    for(uint64_t i=0;i < pageCount; i++) {
-        UnreservePage((void*)((uint64_t)address + (i * MEM_FRAME_SIZE)));
-    }
-}
-
-static void ReservePage(void* address) {
-    uint64_t index = (uint64_t) address / MEM_FRAME_SIZE;
-    if(Bitmap_Get(&g_pageBitmap, index)) return;
-    if(Bitmap_Set(&g_pageBitmap, index, true)) {
-        g_freeMemory -= MEM_FRAME_SIZE;
-        g_reservedMemory += MEM_FRAME_SIZE;
-    }
-}
-
-static void ReservePages(void* address, uint64_t pageCount) {
-    for(uint64_t i = 0; i < pageCount; i++) {
-         ReservePage((void*)((uint64_t) address + (i * MEM_FRAME_SIZE)));
-    }
-}
+uint64_t PFA_GetFreeMemorySize(void) { return g_freePages * MEM_FRAME_SIZE; }
+uint64_t PFA_GetUsedMemorySize(void) { return g_usedPages * MEM_FRAME_SIZE; }
+uint64_t PFA_GetReservedMemorySize(void) { return g_reservedPages * MEM_FRAME_SIZE; }
 

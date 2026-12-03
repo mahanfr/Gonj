@@ -1,10 +1,11 @@
 #include "page_map_indexer.h"
 
 PageMapIndexer PMI_Create(uint64_t va) {
-    PageMapIndexer p;
-    va >>= 12;  p.PT_i   = va & 0x1ff;
-    va >>=  9;  p.PD_i   = va & 0x1ff;
-    va >>=  9;  p.PDP_i  = va & 0x1ff;
-    va >>=  9;  p.PML4_i = va & 0x1ff;
-    return p;
+    PageMapIndexer ix;
+    va >>= 12;
+    ix.PT_i   = va & 0x1FF; va >>= 9;
+    ix.PD_i   = va & 0x1FF; va >>= 9;
+    ix.PDP_i  = va & 0x1FF; va >>= 9;
+    ix.PML4_i = va & 0x1FF;
+    return ix;
 }

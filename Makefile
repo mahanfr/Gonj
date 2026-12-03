@@ -1,6 +1,7 @@
 LD = ld
 CC = gcc
-CFLAGS = -ffreestanding -fshort-wchar -Wall -Wextra -pedantic -Wmissing-prototypes -Wstrict-prototypes -Wold-style-definition -mno-red-zone 
+CFLAGS = -ffreestanding -fshort-wchar -Wall -Wextra -pedantic -Wmissing-prototypes -Wstrict-prototypes -Wold-style-definition -mno-red-zone \
+		  -g -fno-omit-frame-pointer -fno-stack-protector -fno-pic -fno-pie -fno-tree-loop-distribute-patterns -O2
 LDFLAGS = -T ./linker.ld -static -Bsymbolic -nostdlib
 BUILD_DIR = build
 SRC_DIR = src
@@ -61,7 +62,7 @@ bundle: base-img build
 	mcopy -i $(TARGET) $(ASSETS) ::
 	@ echo DONE. CREATED $(TARGET)
 
-run: build bundle
+run: bundle
 	qemu-system-x86_64 -cpu qemu64 -machine q35 \
     -drive if=pflash,format=raw,unit=0,file=./bootloader/OVMFbin/OVMF_CODE.fd,readonly=on \
     -drive if=pflash,format=raw,unit=1,file=./bootloader/OVMFbin/OVMF_VARS.fd \
