@@ -56,7 +56,7 @@ void InitializeVirtMemory(UEFIBootData* uefiBootData) {
         MEM_GetHighestAddress(uefiBootData->mMap, uefiBootData->mMapEntries, uefiBootData->mMapDescSize),
         PTM_LARGE_PAGE_SIZE);
 
-    for (uint64_t a = 0; a < PTM_LARGE_PAGE_SIZE; a += MEM_FRAME_SIZE) {
+    for (uint64_t a = MEM_FRAME_SIZE; a < PTM_LARGE_PAGE_SIZE; a += MEM_FRAME_SIZE) {
         MapOrPanic(a, a);
     }
     for (uint64_t a = PTM_LARGE_PAGE_SIZE; a < top; a += PTM_LARGE_PAGE_SIZE) {

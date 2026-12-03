@@ -60,7 +60,9 @@ bool PFA_InitEfiMemoryMap(EFIMemoryDescriptor *mmap, size_t entries, size_t desc
     g_freePages = Bitmap_CountClear(&g_bitmap);
     g_usedPages = 0;
     g_reservedPages = g_totalPages - g_freePages;
-    g_hint = 0;
+    Bitmap_Set(&g_bitmap, 0, true);
+    g_hint = 1;
+    // g_hint = 0;
     g_initialized = true;
     return true;
 }
@@ -68,7 +70,7 @@ bool PFA_InitEfiMemoryMap(EFIMemoryDescriptor *mmap, size_t entries, size_t desc
 void* PFA_RequestPage(void) {
     int64_t index = Bitmap_FindFirstClear(&g_bitmap, g_hint);
     if (index < 0 && g_hint != 0) index = Bitmap_FindFirstClear(&g_bitmap, 0);
-    if (index < 0) return NULL;
+    if (index <= 0) return NULL;
 
     Bitmap_Set(&g_bitmap, (uint64_t) index, true);
     g_hint = (uint64_t) index;

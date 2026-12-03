@@ -139,25 +139,6 @@ BOOLEAN IsElfFHeader(Elf64_Ehdr header) {
         && header.e_version == EV_CURRENT;
 }
 
-Elf64_Ehdr* ReadElfHeader(EFI_FILE* file) {
-    Elf64_Ehdr* header = NULL;
-    EFI_STATUS Status;
-
-    EFI_FILE_INFO* FileInfo = LibFileInfo(file);
-    if (FileInfo == NULL) {
-        Print(L"Failed to fetch file info!\n\r");
-        return NULL;
-    }
-
-    BS->AllocatePool(EfiLoaderData, sizeof(Elf64_Ehdr), (void**)&header);
-    UINTN size = sizeof(*header);
-    Status = uefi_call_wrapper(file->Read, 3, file, &size, header);
-    if (EFI_ERROR(Status)) {
-        TRACE(Status);
-        return NULL;
-    }
-    return header;
-}
 
 Elf64_Phdr* ReadElfProgramHeader(EFI_FILE *kernel, Elf64_Ehdr* header) {
     Elf64_Phdr* phdrs;
@@ -189,118 +170,140 @@ UINTN Strcmp(CHAR8 *a, CHAR8 *b, UINTN lenght) {
     return 1;
 }
 
-EFI_STATUS efi_main (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
+static UEFIBootData g_bootData;
+
+// Finds the ACPI RSDP in the firmware configuration tables. Prefers ACPI 2.0+, falls back to 1.0.
+static void* FindRSDP(EFI_SYSTEM_TABLE* st) {
+    EFI_GUID acpi2 = ACPI_20_TABLE_GUID;
+    EFI_GUID acpi1 = ACPI_TABLE_GUID;
+    void* fallback = NULL;
+
+    for (UINTN i = 0; i < st->NumberOfTableEntries; i++) {
+        EFI_CONFIGURATION_TABLE* t = &st->ConfigurationTable[i];
+        if (!Strcmp((CHAR8*) "RSD PTR ", (CHAR8*) t->VendorTable, 8)) continue;
+
+        if (CompareMem(&t->VendorGuid, &acpi2, sizeof(EFI_GUID)) == 0) return t->VendorTable;
+        if (CompareMem(&t->VendorGuid, &acpi1, sizeof(EFI_GUID)) == 0) fallback = t->VendorTable;
+    }
+    return fallback;
+}
+
+EFI_STATUS efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE* SystemTable) {
+    EFI_STATUS Status;
     InitializeLib(ImageHandle, SystemTable);
     Print(L"Bootloader Started!\n\r");
 
+    // ---------------------------------------------------------------- kernel file + ELF header
     EFI_FILE* kernel = LoadFile(NULL, L"gonj.elf", ImageHandle, SystemTable);
-
-    if(kernel == NULL) {
-        Print(L"Could not load kernel \n\r");
-    } else {
-        Print(L"Kernel File Loaded Successfuly \n\r");
+    if (kernel == NULL) {
+        Print(L"Could not load kernel\n\r");
+        return EFI_NOT_FOUND;
     }
+    Print(L"Kernel File Loaded Successfuly\n\r");
 
-    Elf64_Ehdr* header = NULL;
-    EFI_STATUS Status;
+    Elf64_Ehdr header;                                   // plain local, no allocation needed
+    UINTN size = sizeof(header);
+    Status = uefi_call_wrapper(kernel->Read, 3, kernel, &size, &header);
+    if (EFI_ERROR(Status) || size != sizeof(header)) {
+        Print(L"Can not read the ELF header: %r\n\r", Status);
+        return EFI_ERROR(Status) ? Status : EFI_LOAD_ERROR;
+    }
+    if (!IsElfFHeader(header)) {
+        Print(L"kernel format is bad\n\r");
+        return EFI_LOAD_ERROR;
+    }
+    Print(L"kernel header successfully verified\n\r");
 
-    EFI_FILE_INFO* FileInfo = LibFileInfo(kernel);
-    if (FileInfo == NULL) {
-        Print(L"Failed to fetch file info!\n\r");
-    }
-
-    BS->AllocatePool(EfiLoaderData, sizeof(Elf64_Ehdr), (void**)&header);
-    UINTN size = sizeof(*header);
-    Status = uefi_call_wrapper(kernel->Read, 3, kernel, &size, header);
-    if (EFI_ERROR(Status)) {
-        TRACE(Status);
-    }
-    if(header == NULL) {
-        Print(L"Can not read the elf headers!\n\r");
-    }
-    if (IsElfFHeader(*header)) {
-        Print(L"kernel header successfully verified\r\n");
-    } else {
-        Print(L"kernel format is bad\r\n");
-    }
-
-    Elf64_Phdr* phdrs = ReadElfProgramHeader(kernel, header);
+    // ---------------------------------------------------------------- load program segments
+    Elf64_Phdr* phdrs = ReadElfProgramHeader(kernel, &header);
     if (phdrs == NULL) {
-        Print(L"Can not read the elf program headers!\n\r");
+        Print(L"Can not read the ELF program headers!\n\r");
+        return EFI_LOAD_ERROR;
     }
-    for(Elf64_Phdr* phdr = phdrs;
-            (char*)phdr < (char*)phdrs + header->e_phnum * header->e_phentsize;
-            phdr = (Elf64_Phdr*)((char*)phdr + header->e_phentsize)) {
-        switch (phdr->p_type) {
-            case PT_LOAD:
-                {
-                    int pages = (phdr->p_memsz + EFI_PAGE_SIZE - 1) / EFI_PAGE_SIZE;
-                    Elf64_Addr segment = phdr->p_paddr;
-                    uefi_call_wrapper(BS->AllocatePages, 4, AllocateAddress, EfiLoaderData, pages, &segment);
-                    uefi_call_wrapper(kernel->SetPosition, 2, kernel, phdr->p_offset);
-                    UINTN size = phdr->p_filesz;
-                    uefi_call_wrapper(kernel->Read, 3, kernel, &size, (void*)segment);
 
-                    uint8_t* bss_start = (uint8_t*)segment + phdr->p_filesz;
-                    UINTN    bss_len   = phdr->p_memsz - phdr->p_filesz;
-                    uefi_call_wrapper(BS->SetMem, 3, bss_start, bss_len, 0);
-                    break;
-                }
+    for (UINT16 i = 0; i < header.e_phnum; i++) {
+        Elf64_Phdr* phdr = (Elf64_Phdr*)((UINT8*) phdrs + (UINTN) i * header.e_phentsize);
+        if (phdr->p_type != PT_LOAD) continue;
+
+        EFI_PHYSICAL_ADDRESS base = phdr->p_paddr & ~(EFI_PHYSICAL_ADDRESS)(EFI_PAGE_SIZE - 1);
+        UINTN pages = (phdr->p_paddr + phdr->p_memsz - base + EFI_PAGE_SIZE - 1) / EFI_PAGE_SIZE;
+
+        Status = uefi_call_wrapper(BS->AllocatePages, 4, AllocateAddress, EfiLoaderData, pages, &base);
+        if (EFI_ERROR(Status)) {
+            Print(L"AllocatePages failed for segment %d: %r\n\r", (int) i, Status);
+            return Status;
+        }
+
+        Status = uefi_call_wrapper(kernel->SetPosition, 2, kernel, phdr->p_offset);
+        if (EFI_ERROR(Status)) { TRACE(Status); return Status; }
+
+        UINTN fileSize = phdr->p_filesz;
+        Status = uefi_call_wrapper(kernel->Read, 3, kernel, &fileSize, (void*) phdr->p_paddr);
+        if (EFI_ERROR(Status) || fileSize != phdr->p_filesz) {
+            Print(L"Reading segment %d failed: %r\n\r", (int) i, Status);
+            return EFI_ERROR(Status) ? Status : EFI_LOAD_ERROR;
+        }
+
+        // zero the .bss part of the segment
+        if (phdr->p_memsz > phdr->p_filesz) {
+            uefi_call_wrapper(BS->SetMem, 3,
+                              (void*)(phdr->p_paddr + phdr->p_filesz),
+                              (UINTN)(phdr->p_memsz - phdr->p_filesz), 0);
         }
     }
     Print(L"Kernel Executables Loaded into memory!\n\r");
 
-    FrameBuffer *new_FrameBuf = InitializeGOP();
-    if (new_FrameBuf == NULL) return EFI_ERROR(24);
-    PSF1_FONT *newFont = LoadPSF1Font(NULL, L"cp850-8x16.psf", ImageHandle, SystemTable);
-    if (newFont == NULL) {
-        Print(L"Font not Found!\n\r");
-    } else {
-        Print(L"Font Found: char size = %d\n\r", newFont->psfHeader->charsize);
+    // ---------------------------------------------------------------- framebuffer + font
+    FrameBuffer* fb = InitializeGOP();
+    if (fb == NULL) {
+        Print(L"No graphics output available\n\r");
+        return EFI_UNSUPPORTED;
     }
 
-    UINTN noEntries;
-    UINTN mapSize, mapKey;
-    UINTN descriptorSize;
+    PSF1_FONT* font = LoadPSF1Font(NULL, L"cp850-8x16.psf", ImageHandle, SystemTable);
+    if (font == NULL) {
+        Print(L"Font not found!\n\r");                // the kernel needs it, so this is fatal
+        return EFI_NOT_FOUND;
+    }
+    Print(L"Font Found: char size = %d\n\r", font->psfHeader->charsize);
+
+    // ---------------------------------------------------------------- boot data (everything except the map)
+    void* rsdp = FindRSDP(SystemTable);
+    if (rsdp == NULL) Print(L"Warning: RSDP not found\n\r");
+
+    UEFIBootData* uefiBootData = &g_bootData;
+    uefiBootData->frameBuffer = fb;
+    uefiBootData->consoleFont = font;
+    uefiBootData->rsdp        = (RSDP2*) rsdp;
+
+    void (*KernelStart)(UEFIBootData*) =
+        (__attribute__((sysv_abi)) void (*)(UEFIBootData*)) header.e_entry;
+
+    // ---------------------------------------------------------------- memory map + ExitBootServices
+    // No Print() or allocation between LibMemoryMap and ExitBootServices: it would invalidate mapKey.
+    UINTN noEntries, mapKey, descriptorSize;
     UINT32 descriptorVersion;
+    EFI_MEMORY_DESCRIPTOR* map = NULL;
 
-    EFI_MEMORY_DESCRIPTOR* map = LibMemoryMap(&noEntries, &mapKey, &descriptorSize, &descriptorVersion);
-    if (map == NULL) {
-        Print(L"Memory Mapping Failed!");
-    }
-
-    EFI_CONFIGURATION_TABLE* configTable = SystemTable->ConfigurationTable;
-    void* rsdp = NULL;
-    EFI_GUID Acpi2TableGuid = ACPI_20_TABLE_GUID;
-    for (UINTN index = 0; index < SystemTable->NumberOfTableEntries; index++) {
-        if (CompareGuid(&configTable[index].VendorGuid, &Acpi2TableGuid)) {
-            if( Strcmp((CHAR8*) "RSD PTR ", (CHAR8*) configTable->VendorTable, 8)) {
-                rsdp = (void*)configTable->VendorTable;
-            }
-        }
-        configTable++;
-    }
-
-    void (*KernelStart)(UEFIBootData*) = ((__attribute__((sysv_abi)) void (*)(UEFIBootData*) ) header->e_entry);
-
-    UEFIBootData* uefiBootData = NULL;
-    BS->AllocatePool(EfiLoaderData, sizeof(UEFIBootData), (void**)&uefiBootData);
-    uefiBootData->frameBuffer = new_FrameBuf;
-    uefiBootData->consoleFont = newFont;
-    uefiBootData->mMap = (EFIMemoryDescriptor*) map;
-    uefiBootData->mMapSize = noEntries * descriptorSize;
-    uefiBootData->mMapDescSize = descriptorSize;
-    uefiBootData->mMapEntries = noEntries;
-    uefiBootData->rsdp = rsdp;
-
-    // SystemTable->BootServices->ExitBootServices(ImageHandle, mapKey);
     for (;;) {
         map = LibMemoryMap(&noEntries, &mapKey, &descriptorSize, &descriptorVersion);
-        Status = SystemTable->BootServices->ExitBootServices(ImageHandle, mapKey);
+        if (map == NULL) {
+            Print(L"Memory map failed!\n\r");
+            return EFI_ABORTED;
+        }
+
+        Status = uefi_call_wrapper(BS->ExitBootServices, 2, ImageHandle, mapKey);
         if (Status == EFI_SUCCESS) break;
-        if (Status != EFI_INVALID_PARAMETER) { TRACE(Status); return Status; }
+        if (Status != EFI_INVALID_PARAMETER) return Status;      // anything else: give up
+        // EFI_INVALID_PARAMETER = map changed under us: fetch a new one and retry
     }
 
+    // Boot services are gone: only plain memory writes from here on.
+    uefiBootData->mMap         = (EFIMemoryDescriptor*) map;
+    uefiBootData->mMapSize     = noEntries * descriptorSize;
+    uefiBootData->mMapDescSize = descriptorSize;
+    uefiBootData->mMapEntries  = noEntries;
+
     KernelStart(uefiBootData);
-    return EFI_SUCCESS;
+    return EFI_SUCCESS;                                  // not reached
 }

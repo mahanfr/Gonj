@@ -32,6 +32,13 @@
 #define AHCI_PRDT_ENTRIES 8
 #define AHCI_CMD_TABLE_SIZE (sizeof(HBACommandTable) + AHCI_PRDT_ENTRIES * sizeof(HBAPRDTEntry)) // 256
 
+_Static_assert(sizeof(HBACommandTable)    == 128,   "cmd table header must be 128 bytes");
+_Static_assert(sizeof(HBAPRDTEntry)       == 16,    "PRDT entry must be 16 bytes");
+_Static_assert(sizeof(HBACommandHeader)   == 32,    "cmd header must be 32 bytes");
+_Static_assert(sizeof(FIS_REG_H2D)        == 20,    "H2D FIS must be 20 bytes");
+_Static_assert(sizeof(HBAPort)            == 0x80,  "port regs must be 0x80 bytes");
+_Static_assert(offsetof(HBAMemory, ports) == 0x100, "ports start at 0x100");
+
 static enum AHCI_PortType CheckPortType(volatile HBAPort* port) {
     uint32_t sataStatus = port->sataStatus;
 
