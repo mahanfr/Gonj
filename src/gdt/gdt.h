@@ -18,6 +18,17 @@ typedef struct {
 typedef struct {
     uint16_t limit_low;
     uint16_t base_low;
+    uint8_t  base_mid;
+    uint8_t  access;
+    uint8_t  limit_high_flags;
+    uint8_t  base_high;
+    uint32_t base_upper;
+    uint32_t reserved;
+} __attribute__((packed)) TSSDescriptor;
+
+typedef struct {
+    uint16_t limit_low;
+    uint16_t base_low;
     uint8_t base_middle;
     uint8_t access;
     uint8_t granularity;
@@ -36,10 +47,14 @@ typedef struct {
     GDTEntry userNull;
     GDTEntry userCode;
     GDTEntry userData;
+    TSSDescriptor tss;
 } __attribute__((packed)) GDT
 __attribute__((aligned(0x1000)));
 
+#define GDT_TSS_SELECTOR 0x30
+
 extern GDT G_DefaultGDT;
 extern void LoadGDT(GDTDescriptor* gdtDescriptor);
+void GDT_InitTSS(void);
 
 #endif // !GDT_HEADER

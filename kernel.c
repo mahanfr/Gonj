@@ -22,7 +22,8 @@ void _start(UEFIBootData* uefiBootData) {
     gdtDescriptor.limit = sizeof(GDT) - 1;
     gdtDescriptor.base = (uint64_t)&G_DefaultGDT;
     (void) LoadGDT(&gdtDescriptor);
-    print("Loaded the GDT Table\n");
+    (void) GDT_InitTSS();
+    print("Loaded the GDT and TSS Table\n");
 
     if (FPU_Init()) print("Initialized Floating Point Unit\n");
     else print("FXSR/SSE2 are not compatable with the CPU");
@@ -37,7 +38,7 @@ void _start(UEFIBootData* uefiBootData) {
     print("Initialized Interrupts\n");
 
     (void) InitializeACPI(uefiBootData);
-     print("Initialized ACPI\n");
+    print("Initialized ACPI\n");
 
     IO_OutByte(INT_PIC1_DATA, 0b11111000);
     IO_OutByte(INT_PIC2_DATA, 0b11101111);

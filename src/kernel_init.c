@@ -97,6 +97,9 @@ void InitializeInterrupts(void) {
     INTH_SetInterruptHandler(0x20, (uint64_t) INT_PIT_Handler);
     INTH_SetInterruptHandler(0x21, (uint64_t) INT_KeyboardIntHandler);
 
+    INTH_SetIST(8 , 1);
+    INTH_SetIST(14, 2);
+
     IDTR idtr = IDT_GetInterruptTable();
     asm volatile("lidt %0" :: "m" (idtr));
 
