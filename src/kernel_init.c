@@ -10,6 +10,7 @@
 #include "pci/pci.h"
 #include "graphics/basic_graphics.h"
 #include "panic.h"
+#include <stdint.h>
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -73,6 +74,15 @@ void InitializeVirtMemory(UEFIBootData* uefiBootData) {
                              uefiBootData->frameBuffer->bufferSize, MEM_FRAME_SIZE);
     for (uint64_t a = fbStart; a < fbEnd; a += MEM_FRAME_SIZE) {
         MapOrPanic(a, a);
+    }
+
+    uint32_t a, b, c, d;
+    asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000001), "c"(0));
+    if (d & (1u << 20)) {
+        uint32_t lo, hi;
+        asm volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000080));
+        lo |= (1u << 11);
+        asm volatile("wrmsr" : : "a"(lo), "d"(hi),  "c"(0xC0000080));
     }
 
     asm("mov %0, %%cr3" :: "r" (pml4): "memory");

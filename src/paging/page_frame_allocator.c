@@ -67,6 +67,25 @@ bool PFA_InitEfiMemoryMap(EFIMemoryDescriptor *mmap, size_t entries, size_t desc
     return true;
 }
 
+void* PFA_RequestContiguous(uint64_t count, uint64_t maxAddr) {
+    if (count == 0) return NULL;
+    uint64_t limit = maxAddr ? maxAddr / MEM_FRAME_SIZE : g_totalPages;
+    if (limit > g_totalPages) limit = g_totalPages;
+
+    uint64_t run = 0;
+    for (uint64_t i = 1; i < limit; i++) {
+        if (Bitmap_Get(&g_bitmap, i)) { run = 0; continue;}
+        if (++run == count) {
+            uint64_t first = i + 1 - count;
+            Bitmap_SetRange(&g_bitmap, first, count, true);
+            g_freePages -= count;
+            g_usedPages += count;
+            return (void*)(first * MEM_FRAME_SIZE);
+        }
+    }
+    return NULL;
+}
+
 void* PFA_RequestPage(void) {
     int64_t index = Bitmap_FindFirstClear(&g_bitmap, g_hint);
     if (index < 0 && g_hint != 0) index = Bitmap_FindFirstClear(&g_bitmap, 0);

@@ -8,6 +8,7 @@
 
 bool  PFA_InitEfiMemoryMap(EFIMemoryDescriptor* mmap, size_t entries, size_t descSize);
 void* PFA_RequestPage(void);
+void* PFA_RequestContiguous(uint64_t count, uint64_t maxAddr);
 void  PFA_LockPage(void* address);
 void  PFA_LockPages(void* address, uint64_t pageCount);
 void  PFA_LockRange(uint64_t address, uint64_t bytes);

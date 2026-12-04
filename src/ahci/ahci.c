@@ -2,10 +2,10 @@
 #include "../pci/pci.h"
 #include <stdbool.h>
 #include <stdint.h>
-#include "../paging/page_table_manager.h"
 #include "../paging/page_frame_allocator.h"
 #include "../memory/heap.h"
 #include "../memory.h"
+#include "../memory/vmm.h"
 #include "fis.h"
 #include "../filesystems/fat.h"
 
@@ -79,12 +79,11 @@ AHCIDriver* AHCI_AHCIDriver(PCIDeviceHeader *pci) {
     *cmd |= (1u << 1) | (1u << 2);
 
     uint64_t abarPhys = (uint64_t) ((PCIHeader0*) pci)->BAR5 & ~0xFULL;
-    if (abarPhys == 0) return NULL;
-    for (uint64_t off = 0; off < 0x2000; off += 0x1000) {
-        PTM_MapMemoryEx((void*)(abarPhys + off), (void*) (abarPhys + off), true);
-    }
-    drv->abar = (HBAMemory*) abarPhys;
+    if (abarPhys == 0) { MEM_Free(drv); return NULL; }
+    HBAMemory* abar = (HBAMemory*) VMM_MapMMIO(abarPhys, 0x2000);
+    if (abar == NULL)  { MEM_Free(drv); return NULL; }
 
+    drv->abar = abar;
     drv->abar->globalHostControl |= (1u << 31);
 
     uint32_t cap = drv->abar->hostCapability;
@@ -96,7 +95,7 @@ AHCIDriver* AHCI_AHCIDriver(PCIDeviceHeader *pci) {
         AHCI_Port* port = drv->ports[i];
         if (!AHCI_Port_Configure(port, drv->slots, drv->s64)) continue;
 
-        port->buffer = (uint8_t*) PFA_RequestPage();
+        port->buffer = (uint8_t*) PFA_RequestContiguous(1, drv->s64 ? 0 : 0x100000000ULL);
         if (!port->buffer) continue;
         MEM_Set(port->buffer, 0, MEM_FRAME_SIZE);
 
@@ -201,31 +200,35 @@ bool AHCI_Port_Read(AHCI_Port *self, uint64_t sector, uint32_t sectorCount, void
 }
 
 bool AHCI_Port_Configure(AHCI_Port *self, uint32_t slots, bool s64) {
+    (void) slots;
     if (!AHCI_Port_StopCMD(self)) return false;
 
-    self->cmdList = (HBACommandHeader*) PFA_RequestPage();
-    self->fis = PFA_RequestPage();
+    uint64_t limit = s64 ? 0 : 0x100000000ULL;
+    uint8_t* cmdList = PFA_RequestContiguous(1, limit);
+    uint8_t* fis     = PFA_RequestContiguous(1, limit);
+    uint8_t* tables  = PFA_RequestContiguous(2, limit);
 
-    uint8_t* tablePages[2] = {PFA_RequestPage(), PFA_RequestPage()};
-
-    if (!self->cmdList || !self->fis || !tablePages[0] || !tablePages[1]) return false;
-    if (!s64 && (((uint64_t) self->cmdList | (uint64_t) self->fis |
-                  (uint64_t) tablePages[0] | (uint64_t) tablePages[1]) >> 32)) {
+    if (!cmdList || !fis || !tables) {
+        if (cmdList) PFA_FreePage(cmdList);
+        if (fis)     PFA_FreePage(fis);
+        if (tables)  PFA_FreePages(tables, 2);
         return false;
     }
 
-    MEM_Set(self->cmdList, 0, MEM_FRAME_SIZE);
-    MEM_Set(self->fis,     0, MEM_FRAME_SIZE);
-    MEM_Set(tablePages[0], 0, MEM_FRAME_SIZE);
-    MEM_Set(tablePages[1], 0, MEM_FRAME_SIZE);
+    MEM_Set(cmdList, 0, MEM_FRAME_SIZE);
+    MEM_Set(fis,     0, MEM_FRAME_SIZE);
+    MEM_Set(tables,  0, MEM_FRAME_SIZE * 2);
+
+    self->cmdList = (HBACommandHeader*) cmdList;
+    self->fis     = fis;
 
     self->hbaPort->commandListBase      = (uint32_t)(uint64_t) self->cmdList;
     self->hbaPort->commandListBaseUpper = (uint32_t)((uint64_t) self->cmdList >> 32);
     self->hbaPort->fisBaseAddress       = (uint32_t)(uint64_t) self->fis;
     self->hbaPort->fisBaseAddressUpper  = (uint32_t)((uint64_t) self->fis >> 32);
 
-    for (int i=0; i< 32; i++) {
-        uint8_t* table = tablePages[i / 16] + (i % 16) * AHCI_CMD_TABLE_SIZE;
+    for (int i = 0; i < 32; i++) {
+        uint8_t* table = tables + (uint64_t) i * AHCI_CMD_TABLE_SIZE;
         self->cmdTables[i] = (HBACommandTable*) table;
 
         self->cmdList[i].prdtLength = AHCI_PRDT_ENTRIES;
@@ -233,7 +236,6 @@ bool AHCI_Port_Configure(AHCI_Port *self, uint32_t slots, bool s64) {
         self->cmdList[i].commandTableBaseAddressUpper = (uint32_t)((uint64_t) table >> 32);
     }
 
-    (void) slots;
     return AHCI_Port_StartCMD(self);
 }
 

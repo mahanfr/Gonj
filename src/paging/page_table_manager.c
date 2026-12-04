@@ -33,7 +33,13 @@ static PageTable* NextTable(PageTable* parent, uint64_t index) {
     return table;
 }
 
-bool PTM_MapMemoryEx(void* virt, void* phys, bool uncached) {
+static PageTable* LookupTable(PageTable* parent, uint64_t index) {
+    PageDirEntry e = parent->entries[index];
+    if (!PDE_GetFlag(&e, PT_PRESENT) || PDE_GetFlag(&e, PT_LARGEPAGES)) return NULL;
+    return (PageTable*)(PDE_GetAddress(&e) << 12);
+}
+
+bool PTM_Map(void *virt, void *phys, uint32_t flags) {
     uint64_t v = (uint64_t) virt & ~PAGE_MASK;
     uint64_t p = (uint64_t) phys & ~PAGE_MASK;
     PageMapIndexer ix = PMI_Create(v);
@@ -43,7 +49,6 @@ bool PTM_MapMemoryEx(void* virt, void* phys, bool uncached) {
     PageTable* pd = NextTable(pdp, ix.PDP_i);
     if (pd == NULL) return false;
 
-    // A 2 MB page already covers this address: fine if it maps the same physical page
     PageDirEntry pdEntry = pd->entries[ix.PD_i];
     if (PDE_GetFlag(&pdEntry, PT_PRESENT) && PDE_GetFlag(&pdEntry, PT_LARGEPAGES)) {
         uint64_t base = PDE_GetAddress(&pdEntry) << 12;
@@ -58,8 +63,9 @@ bool PTM_MapMemoryEx(void* virt, void* phys, bool uncached) {
     e.value = 0;
     PDE_SetAddress(&e, p >> 12);
     PDE_SetFlag(&e, PT_PRESENT, true);
-    PDE_SetFlag(&e, PT_READWRITE, true);
-    if (uncached) {
+    PDE_SetFlag(&e, PT_READWRITE, (flags & VMM_WRITE) != 0);
+    PDE_SetFlag(&e, PT_NX, (flags & VMM_EXEC) == 0);
+    if (flags & VMM_NOCACHE) {
         PDE_SetFlag(&e, PT_CACHEDISABLED, true);
         PDE_SetFlag(&e, PT_WRITETHROUGH, true);
     }
@@ -69,7 +75,12 @@ bool PTM_MapMemoryEx(void* virt, void* phys, bool uncached) {
     return true;
 }
 
-bool PTM_MapMemory(void* v, void* p) { return PTM_MapMemoryEx(v, p, false); }
+
+bool PTM_MapMemoryEx(void* virt, void* phys, bool uncached) {
+    return PTM_Map(virt, phys, VMM_WRITE | VMM_EXEC | (uncached ? VMM_NOCACHE : 0));
+}
+
+bool PTM_MapMemory(void* v, void* p) { return PTM_Map(v, p, VMM_WRITE | VMM_EXEC); }
 
 bool PTM_MapLargePage(void* virt, void* phys) {
     uint64_t v = (uint64_t) virt;
@@ -96,5 +107,43 @@ bool PTM_MapLargePage(void* virt, void* phys) {
     pd->entries[ix.PD_i] = e;
 
     if (PDE_GetFlag(&old, PT_PRESENT)) Invlpg(v);
+    return true;
+}
+
+bool PTM_UnmapPage(void* virt, void** physOut) {
+    uint64_t v = (uint64_t) virt & ~PAGE_MASK;
+    PageMapIndexer ix = PMI_Create(v);
+
+    PageTable* pdp = LookupTable(g_ptm.PML4, ix.PML4_i);  if (!pdp) return false;
+    PageTable* pd  = LookupTable(pdp, ix.PDP_i);          if (!pd)  return false;
+    PageTable* pt  = LookupTable(pd, ix.PD_i);            if (!pt)  return false;
+
+    PageDirEntry e = pt->entries[ix.PT_i];
+    if (!PDE_GetFlag(&e, PT_PRESENT)) return false;
+
+    if (physOut) *physOut = (void*)(PDE_GetAddress(&e) << 12);
+    pt->entries[ix.PT_i].value = 0;
+    Invlpg(v);
+    return true;
+}
+
+bool PTM_GetPhysical(void* virt, uint64_t* physOut) {
+    uint64_t v = (uint64_t) virt;
+    PageMapIndexer ix = PMI_Create(v);
+
+    PageTable* pdp = LookupTable(g_ptm.PML4, ix.PML4_i);  if (!pdp) return false;
+    PageTable* pd  = LookupTable(pdp, ix.PDP_i);          if (!pd)  return false;
+
+    PageDirEntry e = pd->entries[ix.PD_i];
+    if (!PDE_GetFlag(&e, PT_PRESENT)) return false;
+    if (PDE_GetFlag(&e, PT_LARGEPAGES)) {
+        *physOut = (PDE_GetAddress(&e) << 12) + (v & (PTM_LARGE_PAGE_SIZE - 1));
+        return true;
+    }
+
+    PageTable* pt = (PageTable*)(PDE_GetAddress(&e) << 12);
+    e = pt->entries[PMI_Create(v).PT_i];
+    if (!PDE_GetFlag(&e, PT_PRESENT)) return false;
+    *physOut = (PDE_GetAddress(&e) << 12) + (v & PAGE_MASK);
     return true;
 }
