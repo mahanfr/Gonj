@@ -1,6 +1,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include "src/apic/apic.h"
 #include "src/common/uefi_data.h"
 #include "src/graphics/basic_graphics.h"
 #include "src/gdt/gdt.h"
@@ -35,6 +37,9 @@ void _start(UEFIBootData* uefiBootData) {
 
     (void) InitializeInterrupts();
     print("Initialized Interrupts\n");
+
+    if (APIC_Init(uefiBootData->rsdp)) print("Initialize APIC\n");
+    else print("APIC init failed, staying on the PIC\n");
 
     (void) InitializeACPI(uefiBootData);
     print("Initialized ACPI\n");

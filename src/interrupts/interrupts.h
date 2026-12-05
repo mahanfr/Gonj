@@ -35,6 +35,8 @@ __attribute__((interrupt)) void INT_SpuriousMaster(InterruptFrame* frame);
 __attribute__((interrupt)) void INT_SpuriousSlave(InterruptFrame* frame);
 __attribute__((interrupt)) void INT_UnhandledException(InterruptFrame* frame);
 __attribute__((interrupt)) void INT_UnhandledExceptionErr(InterruptFrame* frame, uint64_t err);
+__attribute__((interrupt)) void INT_ApicTimerHandler(InterruptFrame* frame);
+__attribute__((interrupt)) void INT_ApicSpuriousHandler(InterruptFrame* frame);
 
 void INT_PIC_Remap(uint32_t offset0, uint32_t offser1);
 void INT_PIC_Disable(void);

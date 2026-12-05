@@ -5,7 +5,9 @@
 #include "paging/page_frame_allocator.h"
 #include "paging/paging.h"
 #include "paging/page_table_manager.h"
+#include "apic/apic.h"
 #include "memory.h"
+#include "cpu/msr.h"
 #include "pci/acpi.h"
 #include "pci/pci.h"
 #include "graphics/basic_graphics.h"
@@ -30,29 +32,17 @@ void InitializeVirtMemory(UEFIBootData* uefiBootData) {
     }
 
     // Locking Kernels location in memory
-    // uint64_t kernelSize = (uint64_t)&_KernelEnd - (uint64_t)&_KernelStart;
-    // uint64_t kernelPages = (uint64_t)(kernelSize / MEM_FRAME_SIZE) + 1;
-    // PFA_LockPages(&_KernelStart, kernelPages);
-    // PFA_LockPages(uefiBootData->frameBuffer->baseAddress,
-    //         uefiBootData->frameBuffer->bufferSize / MEM_FRAME_SIZE + 1);
     PFA_LockRange((uint64_t) &_KernelStart, (uint64_t) &_KernelEnd - (uint64_t) &_KernelStart);
     PFA_LockRange((uint64_t) uefiBootData->frameBuffer->baseAddress, uefiBootData->frameBuffer->bufferSize);
 
 
     // Create a PageTableManager
     PageTable* pml4 = (PageTable*) PFA_RequestPage();
-    // MEM_Set64(PML4, 0, MEM_FRAME_SIZE);
-    // (void) PTM_Create(PML4);
     if (pml4 == NULL) Panic("No memory for PML4");
     MEM_Set(pml4, 0, MEM_FRAME_SIZE);
     PTM_Create(pml4);
 
     // Map All the Pages of Memory to thire Virtual Memory
-    // uint64_t memorySize = MEM_GetTotalSize(uefiBootData->mMap,
-    //         uefiBootData->mMapEntries, uefiBootData->mMapDescSize);
-    // for(uint64_t i = 0; i < memorySize; i+= MEM_FRAME_SIZE) {
-    //     PTM_MapMemory((void*)i, (void*)i);
-    // }
     uint64_t top = AlignUp(
         MEM_GetHighestAddress(uefiBootData->mMap, uefiBootData->mMapEntries, uefiBootData->mMapDescSize),
         PTM_LARGE_PAGE_SIZE);
@@ -64,11 +54,6 @@ void InitializeVirtMemory(UEFIBootData* uefiBootData) {
         if (!PTM_MapLargePage((void*) a, (void*) a)) Panic("Failed to map RAM");
     }
     // Map All the Pages of Memory to thire Virtual Memory
-    // for(uint64_t i = (uint64_t) uefiBootData->frameBuffer->baseAddress;
-    //         i < (uint64_t)uefiBootData->frameBuffer->baseAddress + uefiBootData->frameBuffer->bufferSize;
-    //         i+= MEM_FRAME_SIZE) {
-    //     PTM_MapMemory((void*)i, (void*)i);
-    // }
     uint64_t fbStart = AlignDown((uint64_t) uefiBootData->frameBuffer->baseAddress, MEM_FRAME_SIZE);
     uint64_t fbEnd = AlignUp((uint64_t) uefiBootData->frameBuffer->baseAddress +
                              uefiBootData->frameBuffer->bufferSize, MEM_FRAME_SIZE);
@@ -79,10 +64,9 @@ void InitializeVirtMemory(UEFIBootData* uefiBootData) {
     uint32_t a, b, c, d;
     asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000001), "c"(0));
     if (d & (1u << 20)) {
-        uint32_t lo, hi;
-        asm volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000080));
-        lo |= (1u << 11);
-        asm volatile("wrmsr" : : "a"(lo), "d"(hi),  "c"(0xC0000080));
+        uint64_t msrVal = MSR_Read(0xC0000080);
+        msrVal |= (1u << 11);
+        MSR_Write(0xC0000080, msrVal);
     }
 
     asm("mov %0, %%cr3" :: "r" (pml4): "memory");
@@ -106,6 +90,9 @@ void InitializeInterrupts(void) {
     INTH_SetInterruptHandler(0xD,  (uint64_t) INT_GPFaultHandler);
     INTH_SetInterruptHandler(0x20, (uint64_t) INT_PIT_Handler);
     INTH_SetInterruptHandler(0x21, (uint64_t) INT_KeyboardIntHandler);
+
+    INTH_SetInterruptHandler(APIC_VECTOR_TIMER,    (uint64_t) INT_ApicTimerHandler);
+    INTH_SetInterruptHandler(APIC_VECTOR_SPURIOUS, (uint64_t) INT_ApicSpuriousHandler);
 
     INTH_SetIST(8 , 1);
     INTH_SetIST(14, 2);

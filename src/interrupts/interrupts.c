@@ -5,6 +5,12 @@
 #include "../io/io.h"
 #include "../userinput/keyboard.h"
 #include "../scheduling/pit.h"
+#include "../apic/apic.h"
+
+static inline void IRQ_EOI(void) {
+    if (APIC_IsEnabled()) APIC_EndOfInterrupt();
+    else                  INT_PIC_EndMaster();
+}
 
 static uint8_t PIC_ReadISR(uint16_t cmdPort) {
     // OCW3: read In-Service Register
@@ -61,16 +67,26 @@ __attribute__((interrupt)) void INT_GPFaultHandler(InterruptFrame* frame, uint64
 }
 
 __attribute__((interrupt)) void INT_KeyboardIntHandler(InterruptFrame* frame) {
-    uint8_t scan_code = IO_InByte(0x60);
-
-    UI_Handle_Keyboard(scan_code);
-
-    INT_PIC_EndMaster();
+    (void) frame;
+    UI_Handle_Keyboard(IO_InByte(0x60));
+    IRQ_EOI();
 }
 
 __attribute__((interrupt)) void INT_PIT_Handler(InterruptFrame* frame) {
+    (void) frame;
     PIT_Tick();
-    INT_PIC_EndMaster();
+    IRQ_EOI();
+}
+
+
+__attribute__((interrupt)) void INT_ApicTimerHandler(InterruptFrame* frame) {
+    (void) frame;
+    APIC_TimerTick();
+    APIC_EndOfInterrupt();
+}
+
+__attribute__((interrupt)) void INT_ApicSpuriousHandler(InterruptFrame* frame) {
+    (void) frame;
 }
 
 void INT_PIC_Disable(void) {
