@@ -19,11 +19,14 @@ static uint32_t g_color = WHITE;
 static uint32_t g_bgColor = 0;
 static Point g_last_mouse_cur_pos = {0};
 
+// Clears the screen to the background colour and moves the cursor home.
 static void clearBuffer(void) {
     BG_ClearBg();
     BG_ResetCursor();
 }
 
+// Draws an 8x16 glyph from the console font at the cursor, then advances
+// the cursor, wrapping at the right edge and clearing the screen at the bottom.
 void BG_PutChar(char chr) {
     uint32_t* pixPtr = (uint32_t*) g_frameBuffer.baseAddress;
     char* fontPtr = (char*) g_font.glyphBuffer + (chr * g_font.psfHeader->charsize);
@@ -45,6 +48,8 @@ void BG_PutChar(char chr) {
     }
 }
 
+// Copies the framebuffer and font out of the boot data into the console
+// state.
 void BG_Init(UEFIBootData* uefiData) {
     g_frameBuffer = *uefiData->frameBuffer;
     g_font = *uefiData->consoleFont;
@@ -58,6 +63,7 @@ void BG_SetColor(int fg_color) {
     g_color = fg_color;
 }
 
+// Fills the whole framebuffer with the current background colour.
 void BG_ClearBg(void) {
     MEM_Set32(g_frameBuffer.baseAddress, g_bgColor, g_frameBuffer.bufferSize);
 }
@@ -80,6 +86,8 @@ void BG_ResetCursor(void) {
     g_cursorPosition.y = DEFAULT_CUR_Y;
 }
 
+// Moves the cursor to the start of the next line, clearing the screen if
+// it would run past the bottom.
 void BG_NextLine(void) {
     g_cursorPosition.x = DEFAULT_CUR_X;
     g_cursorPosition.y += DEFAULT_CUR_Y;
@@ -88,6 +96,8 @@ void BG_NextLine(void) {
     }
 }
 
+// Advances the cursor four character cells, wrapping to the next line
+// when needed.
 void BG_PutTab(void) {
     g_cursorPosition.x += DEFAULT_CUR_X * 4;
     if (g_cursorPosition.x > g_frameBuffer.width) {
@@ -95,6 +105,8 @@ void BG_PutTab(void) {
     }
 }
 
+// Moves the cursor back one cell and paints that cell with the
+// background colour.
 void BG_ClearChar(void) {
     if (g_cursorPosition.x > DEFAULT_CUR_X) {
         g_cursorPosition.x -= DEFAULT_CUR_X;
@@ -109,6 +121,8 @@ void BG_ClearChar(void) {
     }
 }
 
+// Formats the arguments into a fixed buffer and draws the result,
+// handling newline and tab characters.
 void print(const char* fmt, ...) {
     va_list va;
     char str[512];

@@ -18,6 +18,9 @@ static uint64_t g_reservedPages;
 static uint64_t g_hint;
 static uint64_t g_initialized = false;
 
+// Builds the physical frame bitmap from the UEFI memory map: finds a
+// conventional region to hold the bitmap, marks usable RAM free, and
+// reserves low memory and the bitmap itself.
 bool PFA_InitEfiMemoryMap(EFIMemoryDescriptor *mmap, size_t entries, size_t descSize) {
     if (g_initialized) return true;
 
@@ -67,6 +70,8 @@ bool PFA_InitEfiMemoryMap(EFIMemoryDescriptor *mmap, size_t entries, size_t desc
     return true;
 }
 
+// Finds the first run of count free frames below maxAddr, marks it used
+// and returns its physical address, or NULL if no run is found.
 void* PFA_RequestContiguous(uint64_t count, uint64_t maxAddr) {
     if (count == 0) return NULL;
     uint64_t limit = maxAddr ? maxAddr / MEM_FRAME_SIZE : g_totalPages;
@@ -86,6 +91,8 @@ void* PFA_RequestContiguous(uint64_t count, uint64_t maxAddr) {
     return NULL;
 }
 
+// Allocates one physical frame near the allocation hint and returns its
+// address, or NULL when memory is exhausted.
 void* PFA_RequestPage(void) {
     int64_t index = Bitmap_FindFirstClear(&g_bitmap, g_hint);
     if (index < 0 && g_hint != 0) index = Bitmap_FindFirstClear(&g_bitmap, 0);
@@ -98,6 +105,7 @@ void* PFA_RequestPage(void) {
     return (void*) ((uint64_t) index * MEM_FRAME_SIZE);
 }
 
+// Marks the frame containing address as used without allocating it.
 void PFA_LockPage(void* address) {
     uint64_t index = (uint64_t) address / MEM_FRAME_SIZE;
     if (index >= g_totalPages || Bitmap_Get(&g_bitmap, index)) return;
@@ -106,18 +114,23 @@ void PFA_LockPage(void* address) {
     g_usedPages ++;
 }
 
+// Marks pageCount consecutive frames starting at address as used.
 void PFA_LockPages(void* address, uint64_t pageCount) {
     for (uint64_t i=0; i < pageCount; i++) {
         PFA_LockPage((void*)((uint64_t) address + i * MEM_FRAME_SIZE));
     }
 }
 
+// Rounds a byte range outward to frame boundaries and locks every frame
+// it touches.
 void PFA_LockRange(uint64_t address, uint64_t bytes) {
     uint64_t first = address & ~(uint64_t) (MEM_FRAME_SIZE - 1);
     uint64_t end = (address + bytes + MEM_FRAME_SIZE - 1) & ~(uint64_t) (MEM_FRAME_SIZE - 1);
     PFA_LockPages((void*) first, (end - first)/ MEM_FRAME_SIZE);
 }
 
+// Releases one frame, ignoring addresses outside RAM and frames reserved
+// for low memory or the bitmap.
 void PFA_FreePage(void* address) {
     uint64_t addr = (uint64_t) address;
     uint64_t index = addr / MEM_FRAME_SIZE;
@@ -133,6 +146,7 @@ void PFA_FreePage(void* address) {
     if (index < g_hint) g_hint = index;
 }
 
+// Releases pageCount consecutive frames starting at address.
 void PFA_FreePages(void* address, uint64_t pageCount) {
     for(uint64_t i=0;i < pageCount; i++) {
         PFA_FreePage((void*)((uint64_t)address + i * MEM_FRAME_SIZE));

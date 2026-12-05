@@ -8,6 +8,8 @@
 static bool g_IsLeftShiftPressed;
 static bool g_IsRightShiftPressed;
 
+// Updates the shift state for modifier keys, handles enter/space/backspace
+// directly, and otherwise translates and draws the resulting character.
 void UI_Handle_Keyboard(uint8_t scancode) {
     switch (scancode) {
         case UI_KB_LEFT_SHIFT:

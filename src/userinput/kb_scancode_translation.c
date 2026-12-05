@@ -38,6 +38,8 @@ const char UI_KB_QWERTY_ASCIITable_Shifted[] = {
     0 , ' '
 };
 
+// Converts a set-1 scancode to ASCII, using the shifted table when
+// uppercase is requested and returning 0 for unmapped keys.
 char UI_KB_QWERTY_Translate(uint8_t scancode, bool uppercase) {
     if (scancode > 57) return 0;
 

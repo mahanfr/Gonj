@@ -3,6 +3,7 @@
 #include "bitmap.h"
 #include "../memory.h"
 
+// Counts the set bits of a 64-bit word with the SWAR bit-twiddling method.
 static uint64_t Popcount64(uint64_t x) {
     x = x - ((x >> 1) & 0x5555555555555555ULL);
     x = (x & 0x3333333333333333ULL) + ((x >> 2) & 0x3333333333333333ULL);
@@ -23,6 +24,8 @@ bool Bitmap_Set(Bitmap* b, uint64_t index, bool value) {
     return true;
 }
 
+// Sets or clears a range of bits, using byte-wide fills for aligned
+// interiors and per-bit operations for the edges.
 void Bitmap_SetRange(Bitmap* b, uint64_t start, uint64_t count, bool value) {
     uint64_t end = start + count;
     uint64_t max = (uint64_t) b->size * 8;
@@ -39,6 +42,8 @@ void Bitmap_SetRange(Bitmap* b, uint64_t start, uint64_t count, bool value) {
     while (start < end) Bitmap_Set(b, start++, value);
 }
 
+// Scans the bitmap word by word for the first zero bit at or after
+// startIndex, returning its index or -1 if none exists.
 int64_t Bitmap_FindFirstClear(const Bitmap* b, uint64_t startIndex) {
     const uint64_t* words = (const uint64_t*) b->buffer;
     uint64_t wordCount = b->size / 8;
@@ -53,6 +58,8 @@ int64_t Bitmap_FindFirstClear(const Bitmap* b, uint64_t startIndex) {
     }
 }
 
+// Counts the zero bits in the bitmap by summing the popcounts of its
+// words.
 uint64_t Bitmap_CountClear(const Bitmap* b) {
     const uint64_t* words = (const uint64_t*) b->buffer;
     uint64_t set = 0;

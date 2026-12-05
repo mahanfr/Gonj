@@ -5,6 +5,8 @@
 #include "../graphics/basic_graphics.h"
 #include <stdint.h>
 
+// Maps one PCI function, skips empty slots and hands AHCI-class devices
+// (mass storage, SATA, AHCI) to the AHCI driver.
 static void EnumerateFunction(uint64_t deviceAddress, uint64_t func) {
     uint64_t offset = func << 12;
 
@@ -24,6 +26,8 @@ static void EnumerateFunction(uint64_t deviceAddress, uint64_t func) {
     }
 }
 
+// Maps one PCI device and enumerates its functions when it is
+// multifunction.
 static void EnumerateDevice(uint64_t busAddress, uint64_t device) {
     uint64_t offset = device << 15;
 
@@ -41,6 +45,7 @@ static void EnumerateDevice(uint64_t busAddress, uint64_t device) {
     }
 }
 
+// Maps one PCI bus and enumerates all 32 possible devices on it.
 static void EnumerateBus(uint64_t baseAddress, uint64_t bus) {
     uint64_t offset = bus << 20;
 
@@ -57,6 +62,7 @@ static void EnumerateBus(uint64_t baseAddress, uint64_t bus) {
     }
 }
 
+// Walks every MCFG entry and enumerates the buses each one describes.
 void PCI_EnumeratePCI(MCFGHeader* mcfg) {
     if (!mcfg) return;
     int enteries = ((mcfg->header.lenght) - sizeof(MCFGHeader)) / sizeof(DeviceConfig);

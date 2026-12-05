@@ -49,11 +49,15 @@ uint32_t APIC_GetId(void)       { uint32_t id = LapicRead(LAPIC_ID); return g_x2
 void APIC_TimerTick(void)       { g_ticks++; }
 uint64_t APIC_GetUptimeMs(void) { return g_ticks; }
 
+// Halts until the APIC timer has ticked the requested number of
+// milliseconds.
 void APIC_Sleep(uint64_t ms) {
     uint64_t target = g_ticks + ms;
     while (g_ticks < target) asm volatile("hlt");
 }
 
+// Measures the LAPIC timer against the PIT over a short interval and
+// returns the number of timer counts per millisecond.
 static uint32_t CalibrateTimer(void) {
     const uint32_t pitTicks = 20;
 
@@ -74,6 +78,8 @@ static uint32_t CalibrateTimer(void) {
     return (uint32_t)(elapsed * PIT_GetFrequency() / ((uint64_t) pitTicks * 1000));
 }
 
+// Enables the local APIC (x2APIC or MMIO), initializes the IOAPIC,
+// calibrates the timer and switches the PIC IRQs over to APIC delivery.
 bool APIC_Init(const RSDP2 *rsdp) {
     uint32_t a, b, c, d;
     asm volatile("cpuid": "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));

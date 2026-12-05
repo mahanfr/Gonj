@@ -18,6 +18,8 @@ static uint8_t g_rsp0Stack[IST_STACK_SIZE] __attribute__((aligned(16)));
 static uint8_t g_ist1Stack[IST_STACK_SIZE] __attribute__((aligned(16)));
 static uint8_t g_ist2Stack[IST_STACK_SIZE] __attribute__((aligned(16)));
 
+// Fills the TSS with the ring 0 and IST stack tops, encodes its address
+// into the GDT descriptor and loads the task register.
 void GDT_InitTSS(void) {
     g_tss.rsp0   = (uint64_t) (g_rsp0Stack + IST_STACK_SIZE);
     g_tss.ist[0] = (uint64_t) (g_ist1Stack + IST_STACK_SIZE);

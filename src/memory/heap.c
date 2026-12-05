@@ -9,6 +9,8 @@ static void* g_HeapStart;
 static void* g_HeapEnd;
 static HeapSegHdr* g_LastHdr;
 
+// Maps pageCount frames at heapAddress and turns the whole region into a
+// single free heap segment.
 void MEM_InitializeHeap(void *heapAddress, size_t pageCount) {
     void* pos = heapAddress;
 
@@ -28,6 +30,7 @@ void MEM_InitializeHeap(void *heapAddress, size_t pageCount) {
     g_LastHdr = startSeg;
 }
 
+// Marks a block free and merges it with the neighbouring free segments.
 void MEM_Free(void* addr) {
     HeapSegHdr* segment = (HeapSegHdr*) addr - 1;
     segment->free = true;
@@ -35,6 +38,8 @@ void MEM_Free(void* addr) {
     MEM_HeapSegHdrCombineBackward(segment);
 }
 
+// Rounds the request up to 16 bytes and first-fits a free segment,
+// splitting it, or expands the heap and retries when none is large enough.
 void* MEM_Malloc(size_t size) {
     if(size % 0x10 > 0) {
         size -= (size % 0x10);
@@ -63,6 +68,8 @@ void* MEM_Malloc(size_t size) {
     return MEM_Malloc(size);
 }
 
+// Maps enough new frames to satisfy lenght and appends them as a free
+// segment, then merges it with the previous segment when possible.
 void MEM_ExpandHeap(size_t lenght) {
     if(lenght % MEM_FRAME_SIZE) {
         lenght -= lenght % MEM_FRAME_SIZE;
@@ -85,6 +92,8 @@ void MEM_ExpandHeap(size_t lenght) {
     MEM_HeapSegHdrCombineBackward(newSegment);
 }
 
+// Splits a segment so the first part has the given length and the new
+// remainder keeps the original links and free flag.
 HeapSegHdr* MEM_HeapSegHdrSplit(HeapSegHdr* h, size_t len) {
     if (h->lenght < len + sizeof(HeapSegHdr) + 0x10) return NULL;
     HeapSegHdr* n = (HeapSegHdr*)((size_t)h + sizeof(HeapSegHdr) + len);
@@ -96,6 +105,8 @@ HeapSegHdr* MEM_HeapSegHdrSplit(HeapSegHdr* h, size_t len) {
     return n;
 }
 
+// Merges a free segment with its immediate successor, keeping the header
+// and link pointers in sync.
 void MEM_HeapSegHdrCombineForward(HeapSegHdr* hshdr) {
     if (hshdr->next == NULL) return;
     if (!hshdr->free) return;
@@ -109,6 +120,7 @@ void MEM_HeapSegHdrCombineForward(HeapSegHdr* hshdr) {
     hshdr->next = hshdr->next->next;
 }
 
+// Merges a segment with its predecessor when that predecessor is free.
 void MEM_HeapSegHdrCombineBackward(HeapSegHdr *hshdr) {
     if (hshdr->last != NULL && hshdr->last->free)
         MEM_HeapSegHdrCombineForward(hshdr->last);

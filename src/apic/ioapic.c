@@ -31,6 +31,8 @@ static int         g_overrideCount;
 static uint32_t Read (IoApic* io, uint32_t reg)             { io->regs[0] = reg; return io->regs[4]; }
 static void     Write(IoApic* io, uint32_t reg, uint32_t v) { io->regs[0] = reg; io->regs[4] = v; }
 
+// Parses the MADT for IOAPIC and interrupt-source-override entries, maps
+// each IOAPIC and masks all of its redirection entries.
 bool IOAPIC_Init(const MADTHeader* madt) {
     const uint8_t* p =   (const uint8_t*) madt + sizeof(MADTHeader);
     const uint8_t* end = (const uint8_t*) madt + madt->header.lenght;
@@ -65,6 +67,8 @@ bool IOAPIC_Init(const MADTHeader* madt) {
     return g_ioapicCount > 0;
 }
 
+// Translates an ISA IRQ to a GSI using the MADT overrides, then programs
+// the matching IOAPIC redirection entry to deliver the vector to destApicId.
 bool IOAPIC_RouteISA(uint8_t isaIrq, uint8_t vector, uint32_t destApicId) {
     uint32_t gsi = isaIrq;
     uint16_t flags = 0;

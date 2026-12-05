@@ -12,6 +12,8 @@ static void Cpuid(uint32_t leaf, uint32_t* a, uint32_t* b, uint32_t* c, uint32_t
     asm volatile ("cpuid": "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d) : "a"(leaf), "c"(0));
 }
 
+// Checks CPUID for x87, FXSR, SSE and SSE2, enables them in CR0/CR4,
+// and initializes the x87 unit and MXCSR.
 bool FPU_Init(void) {
     uint32_t a, b, c, d;
     Cpuid(1, &a, &b, &c, &d);

@@ -17,6 +17,8 @@
 #endif
 
 FrameBuffer frameBuffer;
+// Locates the Graphics Output Protocol and copies its mode information
+// into the global frameBuffer that is later handed to the kernel.
 FrameBuffer* InitializeGOP() {
     EFI_STATUS Status;
     EFI_GUID gopGUID = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
@@ -38,6 +40,8 @@ FrameBuffer* InitializeGOP() {
     return &frameBuffer;
 }
 
+// Opens Path read-only on the volume that ImageHandle booted from. The
+// Directory argument is ignored; the volume root is always resolved.
 EFI_FILE* LoadFile(EFI_FILE* Directory, CHAR16* Path, EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE* SystemTable) {
     EFI_FILE* LoadedFile;
     EFI_STATUS Status;
@@ -65,6 +69,8 @@ EFI_FILE* LoadFile(EFI_FILE* Directory, CHAR16* Path, EFI_HANDLE ImageHandle, EF
     return LoadedFile;
 }
 
+// Loads a PSF1 font file, checks its magic and reads the glyph data.
+// Returns an allocated PSF1_FONT describing the header and glyphs.
 PSF1_FONT* LoadPSF1Font(EFI_FILE* Directory, CHAR16* Path, EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE* SystemTable) {
     EFI_STATUS Status;
     EFI_FILE* fontFile = LoadFile(Directory, Path, ImageHandle, SystemTable);
@@ -121,6 +127,7 @@ PSF1_FONT* LoadPSF1Font(EFI_FILE* Directory, CHAR16* Path, EFI_HANDLE ImageHandl
     return font;
 }
 
+// Compares two byte buffers lexicographically, returning -1, 0 or 1.
 int MemCmp(const void* aptr, const void* bptr, size_t n) {
     const unsigned char *a = aptr, *b = bptr;
     for(size_t i=0; i<n; i++) {
@@ -130,6 +137,8 @@ int MemCmp(const void* aptr, const void* bptr, size_t n) {
     return 0;
 }
 
+// Checks that the header describes a 64-bit, little-endian, current
+// x86-64 executable ELF image.
 BOOLEAN IsElfFHeader(Elf64_Ehdr header) {
     return MemCmp(&header.e_ident[EI_MAG0], ELFMAG, SELFMAG) == 0
         && header.e_ident[EI_CLASS] == ELFCLASS64
@@ -140,6 +149,8 @@ BOOLEAN IsElfFHeader(Elf64_Ehdr header) {
 }
 
 
+// Seeks to the ELF program header table and reads it into a pool
+// allocation sized from the ELF header.
 Elf64_Phdr* ReadElfProgramHeader(EFI_FILE *kernel, Elf64_Ehdr* header) {
     Elf64_Phdr* phdrs;
     EFI_STATUS Status;
@@ -163,6 +174,8 @@ Elf64_Phdr* ReadElfProgramHeader(EFI_FILE *kernel, Elf64_Ehdr* header) {
 
 }
 
+// Compares the first lenght bytes of two strings and returns 1 only
+// when every byte matches.
 UINTN Strcmp(CHAR8 *a, CHAR8 *b, UINTN lenght) {
     for (UINTN i = 0; i < lenght; i++) {
         if (*(a + i) != *(b + i)) return 0;
@@ -188,6 +201,9 @@ static void* FindRSDP(EFI_SYSTEM_TABLE* st) {
     return fallback;
 }
 
+// UEFI entry point: loads the kernel ELF at its physical addresses,
+// sets up the framebuffer, font and boot data, then exits boot services
+// and jumps to the kernel entry point.
 EFI_STATUS efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE* SystemTable) {
     EFI_STATUS Status;
     InitializeLib(ImageHandle, SystemTable);

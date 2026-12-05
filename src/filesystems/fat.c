@@ -2,6 +2,8 @@
 #include <stdint.h>
 #include "../memory/heap.h"
 
+// Returns whether the sector size in the FAT BPB is one of the values
+// the specification allows.
 static bool checkValidSectorBytes(uint16_t nbps) {
     switch (nbps) {
         case 512: case 1024: case 2048: case 4096: return 1; break;
@@ -9,6 +11,8 @@ static bool checkValidSectorBytes(uint16_t nbps) {
     }
 }
 
+// Validates the BPB/EBPB fields of a FAT boot sector and, if they look
+// like FAT16, returns a heap-allocated copy of the parsed structures.
 FAT16* FAT_ParseFat16(uint8_t* buffer) {
     FAT_Bpb* bpb = (FAT_Bpb*) buffer;
     if (bpb->jmpToCode[0] != 0xEB || bpb->jmpToCode[2] != 0x90) return 0;

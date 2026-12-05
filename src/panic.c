@@ -4,6 +4,8 @@
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
 
+// Walks the frame pointer chain and prints return addresses that fall
+// inside the kernel image, stopping at malformed or out-of-range frames.
 static void PrintBacktrace(const InterruptFrame* f) {
     uint64_t* rbp = (uint64_t*) __builtin_frame_address(0);
     uint64_t limit = f->rsp + 0x10000;
@@ -23,6 +25,8 @@ static void PrintBacktrace(const InterruptFrame* f) {
     }
 }
 
+// Disables interrupts, clears the screen and halts forever with the
+// given message.
 void Panic(const char* msg) {
     asm volatile("cli");
     BG_SetBgColor(0xFF2B1E19);
@@ -32,6 +36,8 @@ void Panic(const char* msg) {
     for (;;) asm volatile("hlt");
 }
 
+// Prints the exception state (registers, error code, faulting address
+// and backtrace) for a fatal fault, then halts the CPU.
 void PanicFault(const char* msg, const InterruptFrame* f, uint64_t err, uint64_t cr2) {
     asm volatile("cli");
     BG_SetBgColor(0xFF2B1E19);

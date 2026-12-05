@@ -39,6 +39,8 @@ _Static_assert(sizeof(FIS_REG_H2D)        == 20,    "H2D FIS must be 20 bytes");
 _Static_assert(sizeof(HBAPort)            == 0x80,  "port regs must be 0x80 bytes");
 _Static_assert(offsetof(HBAMemory, ports) == 0x100, "ports start at 0x100");
 
+// Reads a port's SATA status and signature to classify the attached
+// device.
 static enum AHCI_PortType CheckPortType(volatile HBAPort* port) {
     uint32_t sataStatus = port->sataStatus;
 
@@ -62,6 +64,8 @@ static enum AHCI_PortType CheckPortType(volatile HBAPort* port) {
     }
 }
 
+// Clears the port error and interrupt status registers, then restarts
+// the command engine.
 static bool AHCI_RecoverPort(AHCI_Port* self) {
     self->hbaPort->sataError = 0xFFFFFFFF;
     self->hbaPort->interruptStatus = 0xFFFFFFFF;
@@ -69,6 +73,8 @@ static bool AHCI_RecoverPort(AHCI_Port* self) {
     return AHCI_Port_StartCMD(self);
 }
 
+// Allocates the driver, enables bus mastering, maps the ABAR, probes the
+// ports and reads each disk's first sector to detect a FAT16 filesystem.
 AHCIDriver* AHCI_AHCIDriver(PCIDeviceHeader *pci) {
     AHCIDriver* drv = MEM_Malloc(sizeof(AHCIDriver));
     if (!drv) return NULL;
@@ -115,6 +121,7 @@ AHCIDriver* AHCI_AHCIDriver(PCIDeviceHeader *pci) {
     return drv;
 }
 
+// Stores every implemented port whose device is an active SATA drive.
 void AHCI_AHCIDriver_ProbePorts(AHCIDriver* self) {
     uint32_t impelmented = self->abar->portsImplemented;
     for(uint32_t i=0; i< MAX_AHCI_PORTS; i++) {
@@ -131,6 +138,8 @@ void AHCI_AHCIDriver_ProbePorts(AHCIDriver* self) {
     }
 }
 
+// Builds a single-PRDT DMA read command, waits for the port to be idle,
+// issues it and recovers the port on error or timeout.
 bool AHCI_Port_Read(AHCI_Port *self, uint64_t sector, uint32_t sectorCount, void *buffer) {
     uint32_t sectorL = (uint32_t) sector;
     uint32_t sectorH = (uint32_t) (sector >> 32);
@@ -199,6 +208,8 @@ bool AHCI_Port_Read(AHCI_Port *self, uint64_t sector, uint32_t sectorCount, void
     return true;
 }
 
+// Stops the command engine, allocates the command list, FIS and command
+// tables, programs their addresses, then restarts the engine.
 bool AHCI_Port_Configure(AHCI_Port *self, uint32_t slots, bool s64) {
     (void) slots;
     if (!AHCI_Port_StopCMD(self)) return false;
@@ -239,6 +250,8 @@ bool AHCI_Port_Configure(AHCI_Port *self, uint32_t slots, bool s64) {
     return AHCI_Port_StartCMD(self);
 }
 
+// Spins up to the given number of iterations waiting for the masked bits
+// of a register to become zero.
 static bool WaitBitsClear(volatile uint32_t* reg, uint32_t mask, uint32_t spins) {
     while (spins--) {
         if ((*reg & mask) == 0) return true;
@@ -246,6 +259,7 @@ static bool WaitBitsClear(volatile uint32_t* reg, uint32_t mask, uint32_t spins)
     return false;
 }
 
+// Clears the ST and FRE bits and waits for the command engine to stop.
 bool AHCI_Port_StopCMD(AHCI_Port *self) {
     volatile HBAPort* p = self->hbaPort;
 
@@ -258,6 +272,8 @@ bool AHCI_Port_StopCMD(AHCI_Port *self) {
     return true;
 }
 
+// Waits for the command engine to be idle, then enables FIS reception
+// and starts command processing.
 bool AHCI_Port_StartCMD(AHCI_Port *self) {
     volatile HBAPort* p = self->hbaPort;
 

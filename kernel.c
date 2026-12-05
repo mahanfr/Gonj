@@ -1,7 +1,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include <stdio.h>
 #include "src/apic/apic.h"
 #include "src/common/uefi_data.h"
 #include "src/graphics/basic_graphics.h"
@@ -14,6 +13,8 @@
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
 
+// Kernel entry point: brings up graphics, GDT/TSS, FPU, paging, heap,
+// interrupts, APIC and ACPI, then unmasks the IRQs and idles forever.
 void _start(UEFIBootData* uefiBootData) {
     (void) BG_Init(uefiBootData);
     BG_SetBgColor(0xFF181818);

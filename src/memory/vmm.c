@@ -8,6 +8,8 @@
 
 static uint64_t g_nextVirt = VMM_REGION_BASE;
 
+// Bump-allocates a virtual range with one guard page before it and
+// returns NULL once the virtual region is exhausted.
 static void* ReserveRange(uint64_t pages) {
     uint64_t base = g_nextVirt + MEM_FRAME_SIZE;
     uint64_t next = base + (pages + 1) * MEM_FRAME_SIZE;
@@ -16,6 +18,8 @@ static void* ReserveRange(uint64_t pages) {
     return (void*) base;
 }
 
+// Unmaps each page of the range and frees its physical frame; the
+// virtual range is not reused yet.
 void VMM_Free(void* base, uint64_t pages) {
     for (uint64_t i = 0; i < pages; i++) {
         void* phys;
@@ -24,6 +28,8 @@ void VMM_Free(void* base, uint64_t pages) {
     // the virtual range is not reused yet; a free list can come later
 }
 
+// Reserves a virtual range, backs each page with a zeroed physical frame
+// and maps it with the given flags; on failure it unwinds and returns NULL.
 void* VMM_Alloc(uint64_t pages, uint32_t flags) {
     uint8_t* base = ReserveRange(pages);
     if (base == NULL) return NULL;

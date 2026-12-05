@@ -15,6 +15,8 @@ static void Invlpg(uint64_t address) {
 }
 void PTM_Create(PageTable* pml4) { g_ptm.PML4 = pml4; }
 
+// Returns the child table at index, allocating, zeroing and linking a
+// new one when it does not exist yet.
 static PageTable* NextTable(PageTable* parent, uint64_t index) {
     PageDirEntry e = parent->entries[index];
     if (PDE_GetFlag(&e, PT_PRESENT)) {
@@ -33,12 +35,16 @@ static PageTable* NextTable(PageTable* parent, uint64_t index) {
     return table;
 }
 
+// Returns the existing child table at index, or NULL when the entry is
+// absent or holds a large page.
 static PageTable* LookupTable(PageTable* parent, uint64_t index) {
     PageDirEntry e = parent->entries[index];
     if (!PDE_GetFlag(&e, PT_PRESENT) || PDE_GetFlag(&e, PT_LARGEPAGES)) return NULL;
     return (PageTable*)(PDE_GetAddress(&e) << 12);
 }
 
+// Maps one 4 KiB page with the requested permissions, creating the
+// intermediate tables as needed and invalidating stale TLB entries.
 bool PTM_Map(void *virt, void *phys, uint32_t flags) {
     uint64_t v = (uint64_t) virt & ~PAGE_MASK;
     uint64_t p = (uint64_t) phys & ~PAGE_MASK;
@@ -82,6 +88,8 @@ bool PTM_MapMemoryEx(void* virt, void* phys, bool uncached) {
 
 bool PTM_MapMemory(void* v, void* p) { return PTM_Map(v, p, VMM_WRITE | VMM_EXEC); }
 
+// Maps a 2 MiB-aligned virtual range to a 2 MiB-aligned physical range
+// using a single large-page directory entry.
 bool PTM_MapLargePage(void* virt, void* phys) {
     uint64_t v = (uint64_t) virt;
     uint64_t p = (uint64_t) phys;
@@ -110,6 +118,8 @@ bool PTM_MapLargePage(void* virt, void* phys) {
     return true;
 }
 
+// Clears the PTE for a virtual page, optionally returning the physical
+// frame it pointed to, and invalidates the TLB entry.
 bool PTM_UnmapPage(void* virt, void** physOut) {
     uint64_t v = (uint64_t) virt & ~PAGE_MASK;
     PageMapIndexer ix = PMI_Create(v);
@@ -127,6 +137,8 @@ bool PTM_UnmapPage(void* virt, void** physOut) {
     return true;
 }
 
+// Walks the page tables and translates a virtual address to its physical
+// address, handling both 4 KiB and 2 MiB mappings.
 bool PTM_GetPhysical(void* virt, uint64_t* physOut) {
     uint64_t v = (uint64_t) virt;
     PageMapIndexer ix = PMI_Create(v);

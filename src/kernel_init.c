@@ -19,12 +19,16 @@ extern uint64_t _KernelEnd;
 
 static uint64_t AlignDown(uint64_t v, uint64_t a) { return v & ~(a - 1); }
 static uint64_t AlignUp(uint64_t v, uint64_t a)   { return (v + a - 1) & ~(a - 1); }
+// Maps a virtual page to a physical page and panics if it cannot.
 static void MapOrPanic(uint64_t virt, uint64_t phys) {
     if (!PTM_MapMemory((void*) virt, (void*) phys)) {
         Panic("Out of memory while building the page tables");
     }
 }
 
+// Builds the kernel's address space: initializes the page frame
+// allocator, identity-maps RAM and the framebuffer into a fresh PML4,
+// enables the NX bit when available, and switches CR3 to the new tables.
 void InitializeVirtMemory(UEFIBootData* uefiBootData) {
     // Init PageFrame Memory Mapping
     if (!PFA_InitEfiMemoryMap(uefiBootData->mMap, uefiBootData->mMapEntries, uefiBootData->mMapDescSize)) {
@@ -72,6 +76,8 @@ void InitializeVirtMemory(UEFIBootData* uefiBootData) {
     asm("mov %0, %%cr3" :: "r" (pml4): "memory");
 }
 
+// Installs the default and specific exception/IRQ handlers in the IDT,
+// loads it, remaps the PIC, starts the PIT and enables interrupts.
 void InitializeInterrupts(void) {
     IDT_InitInterruptTable();
 
@@ -108,6 +114,8 @@ void InitializeInterrupts(void) {
     asm volatile("sti");
 }
 
+// Validates the RSDP, finds the MCFG table and enumerates the PCI buses
+// it describes.
 void InitializeACPI(UEFIBootData* uefiBootData) {
     if (!ACPI_ValidateRSDP(uefiBootData->rsdp)) {
         print("ACPI: Invalid RSDP\n");

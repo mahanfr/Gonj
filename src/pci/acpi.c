@@ -6,6 +6,8 @@
 
 #define ACPI_MAX_TABLE_LEN (16u * 1024u * 1024u)
 
+// Returns true when all bytes of a table sum to zero, the ACPI checksum
+// condition.
 static bool SumIsZero(const void* data, size_t len) {
     const uint8_t* p = (const uint8_t*) data;
     uint8_t sum = 0;
@@ -13,6 +15,7 @@ static bool SumIsZero(const void* data, size_t len) {
     return sum == 0;
 }
 
+// Compares n bytes of a table signature with the expected string.
 static bool SigEq(const unsigned char* sig, const char* expected, size_t n) {
     for (size_t i = 0; i < n; i++) {
         if (sig[i] != (unsigned char) expected[i]) return false;
@@ -20,6 +23,8 @@ static bool SigEq(const unsigned char* sig, const char* expected, size_t n) {
     return true;
 }
 
+// Checks the RSDP signature and checksums, validating the extended part
+// when the revision is 2 or later.
 bool ACPI_ValidateRSDP(const RSDP2* rsdp) {
     if (rsdp == NULL) return false;
     if (!SigEq(rsdp->signature, "RSD PTR ", 8)) return false;
@@ -31,6 +36,8 @@ bool ACPI_ValidateRSDP(const RSDP2* rsdp) {
     return true;
 }
 
+// Validates an ACPI table header at address: length bounds, signature and
+// checksum, returning NULL when any check fails.
 static const SDTHeader* ValidateSDT(uint64_t address, const char* signature) {
     if (address == 0) return NULL;
     const SDTHeader* h = (const SDTHeader*) address;
@@ -41,6 +48,8 @@ static const SDTHeader* ValidateSDT(uint64_t address, const char* signature) {
     return h;
 }
 
+// Finds an ACPI table by signature by searching the XSDT (or the RSDT on
+// ACPI 1.0 systems) and validating each candidate.
 void* ACPI_FindTable(const RSDP2* rsdp, const char* signature) {
     if (!ACPI_ValidateRSDP(rsdp)) return NULL;
 
