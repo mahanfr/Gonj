@@ -3,8 +3,11 @@
 
 #include <stdint.h>
 
-#define MSR_APIC_BASE   0x1B
-#define MSR_X2APIC_BASE 0x800
+#define MSR_APIC_BASE      0x1B
+#define MSR_X2APIC_BASE    0x800
+#define MSR_FS_BASE        0xC0000100
+#define MSR_GS_BASE        0xC0000101
+#define MSR_KERNEL_GS_BASE 0xC0000102
 
 static inline uint64_t MSR_Read(uint32_t msr) {
     uint32_t lo, hi;

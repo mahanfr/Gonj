@@ -6,6 +6,7 @@
 #include "../userinput/keyboard.h"
 #include "../scheduling/pit.h"
 #include "../apic/apic.h"
+#include "../cpu/percpu.h"
 
 // Signals end-of-interrupt to the LAPIC when it is active, otherwise to
 // the master PIC.

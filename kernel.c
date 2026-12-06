@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include "src/apic/apic.h"
 #include "src/common/uefi_data.h"
+#include "src/cpu/percpu.h"
 #include "src/graphics/basic_graphics.h"
 #include "src/gdt/gdt.h"
 #include "src/kernel_init.h"
@@ -38,6 +39,8 @@ void _start(UEFIBootData* uefiBootData) {
 
     (void) InitializeInterrupts();
     print("Initialized Interrupts\n");
+
+    if (CPU_InitBSP() != NULL) print("Initialized per-CPU data (GS)\n");
 
     if (APIC_Init(uefiBootData->rsdp)) print("Initialize APIC\n");
     else print("APIC init failed, staying on the PIC\n");
