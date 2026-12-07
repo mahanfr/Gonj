@@ -3,6 +3,7 @@
 
 #include "acpi.h"
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef struct{
     uint16_t vendorID;
@@ -42,5 +43,6 @@ typedef struct {
 } PCIHeader0;
 
 void PCI_EnumeratePCI(MCFGHeader* mcfg);
+uint64_t PCI_ReadBar(PCIDeviceHeader* dev, int index, uint64_t* sizeOut);
 
 #endif
