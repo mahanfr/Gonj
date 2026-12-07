@@ -95,6 +95,8 @@ typedef struct {
     uint32_t ep0Mps;
     uint8_t* ctrlBuf;
     XferResult xfer[32];
+    USBBootKeyboard kbd;
+    bool hasKbd;
 } XHCIDevice;
 
 typedef struct {
@@ -309,6 +311,18 @@ static bool GetDescriptor(XHCI* x, XHCIDevice* d, uint8_t type, uint8_t index,
     return ControlTransfer(x, d, &p, buf);
 }
 
+static bool SendRequest(XHCI* x, XHCIDevice* d, uint8_t reqType, uint8_t req,
+                        uint16_t value, uint16_t index) {
+    USBSetupPacket p = {
+        .bmRequestType = reqType,
+        .bRequest      = req,
+        .wValue        = value,
+        .wIndex        = index,
+        .wLength       = 0,
+    };
+    return ControlTransfer(x, d, &p, NULL);
+}
+
 // Resets a port and waits until it is enabled. PORTSC mixes RW1C bits
 // (PED, change bits) with plain RW bits, so every write goes through
 // PORTSC_KEEP.
@@ -389,6 +403,39 @@ static bool IdentifyDevice(XHCI* x, XHCIDevice* d) {
     return true;
 }
 
+// Reads the full configuration descriptor, locates a HID boot keyboard and
+// puts both the device and the keyboard interface into the state we want.
+static bool SetupKeyboard(XHCI* x, XHCIDevice* d) {
+    uint8_t* buf = d->ctrlBuf;
+
+    // 9 bytes first to learn wTotalLength, then the whole thing
+    if (!GetDescriptor(x, d, USB_DESC_CONFIG, 0, sizeof(USBConfigDescriptor), buf)) return false;
+    uint16_t total = ((USBConfigDescriptor*) buf)->wTotalLength;
+    if (total < sizeof(USBConfigDescriptor) || total > MEM_FRAME_SIZE) {
+        print("USB: bad config descriptor length %u\n", total);
+        return false;
+    }
+    if (!GetDescriptor(x, d, USB_DESC_CONFIG, 0, total, buf)) return false;
+
+    USBBootKeyboard kbd;
+    if (!USB_FindBootKeyboard(buf, total, &kbd)) {
+        print("USB: no HID boot keyboard on this device\n");
+        return false;
+    }
+    print("USB: HID boot keyboard: config %u, interface %u, ep %X, mps %u, interval %u\n",
+          kbd.configValue, kbd.interfaceNumber, kbd.epAddress, kbd.epMaxPacket, kbd.epInterval);
+
+    if (!SendRequest(x, d, 0x00, USB_REQ_SET_CONFIGURATION, kbd.configValue, 0)) return false;
+    if (!SendRequest(x, d, 0x21, HID_REQ_SET_PROTOCOL, 0, kbd.interfaceNumber)) return false;   // 0 = boot
+    if (!SendRequest(x, d, 0x21, HID_REQ_SET_IDLE, 0, kbd.interfaceNumber))
+        print("USB: SET_IDLE rejected (allowed by the spec, ignoring)\n");
+
+    d->kbd    = kbd;
+    d->hasKbd = true;
+    print("USB: keyboard configured (boot protocol)\n");
+    return true;
+}
+
 // Builds the device/input contexts and EP0 transfer ring for a slot, then
 // issues Address Device (the controller sends SET_ADDRESS for us).
 static bool AddressDevice(XHCI* x, uint32_t slotId, uint32_t port, uint32_t speed) {
@@ -464,7 +511,7 @@ static void EnumeratePort(XHCI* x, uint32_t port) {
     uint32_t slot = EnableSlot(x);
     if (slot == 0) return;
     if (!AddressDevice(x, slot, port, speed)) return;
-    (void) IdentifyDevice(x, x->devs[slot]);
+    if (IdentifyDevice(x, x->devs[slot])) (void) SetupKeyboard(x, x->devs[slot]);
 }
 
 // Maps the controller, resets it, builds the DCBAA, command ring and
