@@ -10,6 +10,7 @@
 #include "src/memory/heap.h"
 #include "src/io/io.h"
 #include "src/cpu/fpu.h"
+#include "src/usb/xhci.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -54,5 +55,5 @@ void _start(UEFIBootData* uefiBootData) {
 
     print("Kernel Initialized.\n");
 
-    while(true) { asm ("hlt"); }
+    while (true) { XHCI_Poll(); asm ("hlt"); }
 }
