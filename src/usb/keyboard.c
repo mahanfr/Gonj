@@ -1,7 +1,102 @@
 #include "../io/register.h"
 #include "../graphics/basic_graphics.h"
+#include "keyboard.h"
 #include "xhci.h"
 #include "../memory.h"
+#include "../userinput/keyboard.h"
+
+#define MOD_SHIFT        (0x02 | 0x20)
+#define MOD_OTHER        (0x01 | 0x04 | 0x08 | 0x10 | 0x40 | 0x80)
+#define USAGE_ROLLOVER   0x01
+#define USAGE_CAPSLOCK   0x39
+#define REPEAT_DELAY_MS  500
+#define REPEAT_RATE_MS   33
+
+static const char kNormal[] =
+    "\0\0\0\0"
+    "abcdefghijklmnopqrstuvwxyz"
+    "1234567890"
+    "\n\0\b\t "
+    "-=[]\\#;'`,./";
+
+static const char kShifted[] =
+    "\0\0\0\0"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    "!@#$%^&*()"
+    "\n\0\b\t "
+    "_+{}|~:\"~<>?";
+
+// Keypad usages 0x54..0x63 (assumes NumLock on).
+static const char kKeypad[] = "/*-+\n1234567890.";
+
+_Static_assert(sizeof(kNormal)  - 1 == 0x39, "normal table must cover usages 0x00-0x38");
+_Static_assert(sizeof(kShifted) - 1 == 0x39, "shifted table must cover usages 0x00-0x38");
+_Static_assert(sizeof(kKeypad)  - 1 == 16,   "keypad table must cover usages 0x54-0x63");
+
+static uint8_t  g_prevKeys[6];
+static uint8_t  g_mods;
+static bool     g_caps;
+static uint8_t  g_repeatUsage;
+static uint64_t g_nextRepeat;
+
+// Milliseconds since boot, from whichever timer is alive.
+static uint64_t Now(void) {
+    return APIC_IsEnabled() ? APIC_GetUptimeMs() : PIT_GetUptimeMs();
+}
+
+// Maps a usage ID to ASCII, or 0 for keys that produce no character.
+// Caps Lock only flips letters; shift flips everything.
+static char Translate(uint8_t usage, bool shift, bool caps) {
+    if (usage >= 0x04 && usage <= 0x1D) return ((shift != caps) ? kShifted : kNormal)[usage];
+    if (usage < sizeof(kNormal) - 1)    return (shift ? kShifted : kNormal)[usage];
+    if (usage >= 0x54 && usage <= 0x63) return kKeypad[usage - 0x54];
+    return 0;
+}
+
+static bool InList(const uint8_t* list, uint8_t usage) {
+    for (int i = 0; i < 6; i++) if (list[i] == usage) return true;
+    return false;
+}
+
+// Boot report: [modifiers, reserved, key1..key6]. Keys that are new compared
+// to the previous report are presses; keys that disappeared are releases.
+void USB_Keyboard_Report(const uint8_t r[8]) {
+    const uint8_t* keys = r + 2;
+    if (keys[0] == USAGE_ROLLOVER) return;
+
+    g_mods = r[0];
+    bool shift = (g_mods & MOD_SHIFT) != 0;
+
+    for (int i = 0; i < 6; i++) {
+        uint8_t u = keys[i];
+        if (u == 0 || InList(g_prevKeys, u)) continue;
+
+        if (u == USAGE_CAPSLOCK) { g_caps = !g_caps; continue; }
+        if (g_mods & MOD_OTHER) continue;
+
+        char c = Translate(u, shift, g_caps);
+        if (c == 0) continue;
+
+        UI_KB_Input(c);
+        g_repeatUsage = u;
+        g_nextRepeat  = Now() + REPEAT_DELAY_MS;
+    }
+
+    if (g_repeatUsage && !InList(keys, g_repeatUsage)) g_repeatUsage = 0;
+
+    MEM_Copy(g_prevKeys, keys, 6);
+}
+
+// USB keyboards only report changes, so a held key is repeated by the host.
+void USB_Keyboard_Tick(void) {
+    if (!g_repeatUsage) return;
+    uint64_t now = Now();
+    if (now < g_nextRepeat) return;
+
+    char c = Translate(g_repeatUsage, (g_mods & MOD_SHIFT) != 0, g_caps);
+    if (c) UI_KB_Input(c);
+    g_nextRepeat = now + REPEAT_RATE_MS;
+}
 
 // Queues one Normal TRB for the next 8-byte report and rings the endpoint doorbell.
 static void KbdQueue(XHCI* x, XHCIDevice* d) {
@@ -18,9 +113,7 @@ void USB_KeyboardEvent(XHCI* x, XHCIDevice* d, uint32_t code) {
         print("KBD: transfer error, code %u (endpoint halted, not re-armed)\n", code);
         return;
     }
-    const uint8_t* r = d->kbdBuf;
-    print("KBD: %02X %02X %02X %02X %02X %02X %02X %02X\n",
-          r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
+    USB_Keyboard_Report(d->kbdBuf);
     KbdQueue(x, d);
 }
 

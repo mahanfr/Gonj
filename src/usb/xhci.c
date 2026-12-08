@@ -76,7 +76,9 @@ void XHCI_PumpEvents(XHCI* x) {
 
 // Drains the event ring. Call regularly until MSI replaces polling.
 void XHCI_Poll(void) {
-    if (g_xhci) XHCI_PumpEvents(g_xhci);
+    if (!g_xhci) return;
+    XHCI_PumpEvents(g_xhci);
+    USB_Keyboard_Tick();
 }
 
 // Allocates zeroed, page-aligned, physically contiguous DMA memory
