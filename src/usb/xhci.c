@@ -61,8 +61,11 @@ void XHCI_HandleEvent(XHCI* x, const XHCI_TRB* ev) {
         r->done     = true;
         break;
     }
-    case EVT_PORT_STATUS:
+    case EVT_PORT_STATUS: {
+        uint32_t port = (uint32_t)((ev->param >> 24) & 0xFF);
+        if (port >= 1 && port <= x->maxPorts) x->portPending[port - 1] = true;
         break;
+    }
     default:
         break;
     }
@@ -74,19 +77,16 @@ void XHCI_PumpEvents(XHCI* x) {
     while (XHCI_NextEvent(x, &ev, 0)) XHCI_HandleEvent(x, &ev);
 }
 
-// Drains the event ring. Call regularly until MSI replaces polling.
-void XHCI_Poll(void) {
-    if (!g_xhci) return;
-    XHCI_PumpEvents(g_xhci);
-    USB_Keyboard_Tick();
-}
-
 // Allocates zeroed, page-aligned, physically contiguous DMA memory
 // (RAM is identity-mapped, so the pointer is also the physical address).
 void* XHCI_DmaAlloc(uint64_t pages, bool s64) {
     void* p = PFA_RequestContiguous(pages, s64 ? 0 : 0x100000000ULL);
     if (p) MEM_Set(p, 0, pages * MEM_FRAME_SIZE);
     return p;
+}
+
+void XHCI_DmaFree(volatile void *p) {
+    if (p) PFA_FreePage((void*) p);
 }
 
 // Waits for the next Command Completion Event. Hotplug events are skipped.
@@ -218,6 +218,13 @@ bool XHCI_SendRequest(XHCI* x, XHCIDevice* d, uint8_t reqType, uint8_t req,
     return XHCI_ControlTransfer(x, d, &p, NULL);
 }
 
+bool XHCI_DisableSlot(XHCI* x, uint32_t slotId) {
+    uint32_t code, slot;
+    XHCI_CmdSubmit(x, 0, 0, (TRB_CMD_DISABLE_SLOT << 10) | (slotId << 24));
+    if (!XHCI_CmdWait(x, &code, &slot)) return false;
+    return code == 1 || code == 11;
+}
+
 // Resets a port and waits until it is enabled. PORTSC mixes RW1C bits
 // (PED, change bits) with plain RW bits, so every write goes through
 // PORTSC_KEEP.
@@ -238,6 +245,35 @@ bool XHCI_PortReset(XHCI* x, uint32_t port) {
     sc = Rd32(x->op, off);
     return (sc & PORTSC_CCS) && (sc & PORTSC_PED);
 }
+
+void XHCI_TeardownDevice(XHCI* x, XHCIDevice* d) {
+    uint32_t slotId = d->slotId;
+    d->kbdActive  = false;
+    d->kbdRecover = false;
+
+    bool ok = XHCI_DisableSlot(x, slotId);
+
+    x->dcbaa[slotId] = 0;
+    x->devs[slotId]  = NULL;
+    if (d->hasKbd) USB_KeyboardReset();
+
+    if (!ok) {
+        print("USB: Disable Slot %u failed, leaking its memory\n", slotId);
+        return;
+    }
+    XHCI_DmaFree(d->devCtx);  XHCI_DmaFree(d->inCtx);   XHCI_DmaFree(d->ep0Ring);
+    XHCI_DmaFree(d->ctrlBuf); XHCI_DmaFree(d->kbdRing); XHCI_DmaFree(d->kbdBuf);
+    MEM_Free(d);
+    print("USB: slot %u released (free memory %llu KiB)\n", slotId,
+          (unsigned long long)(PFA_GetFreeMemorySize() / 1024));
+}
+
+XHCIDevice* XHCI_DeviceOnPort(XHCI* x, uint32_t port) {
+    for (uint32_t s = 1; s <= x->maxSlots; s++)
+        if (x->devs[s] && x->devs[s]->port == port) return x->devs[s];
+    return NULL;
+}
+
 
 // Asks the controller for a device slot. Returns the slot ID, or 0 on failure.
 static uint32_t EnableSlot(XHCI* x) {
@@ -305,6 +341,7 @@ static bool AddressDevice(XHCI* x, uint32_t slotId, uint32_t port, uint32_t spee
     XHCIDevice* dev = MEM_Malloc(sizeof(XHCIDevice));
     if (!dev) return false;
     MEM_Set(dev, 0, sizeof(XHCIDevice));
+    x->devs[slotId] = dev;
     dev->slotId  = slotId;
     dev->port    = port;
     dev->speed   = speed;
@@ -338,7 +375,6 @@ static bool AddressDevice(XHCI* x, uint32_t slotId, uint32_t port, uint32_t spee
     ep0[4] = 8;
 
     x->dcbaa[slotId] = (uint64_t) dev->devCtx;
-    x->devs[slotId]  = dev;
 
     uint32_t code, evSlot;
     XHCI_CmdSubmit(x, (uint64_t) dev->inCtx, 0, (TRB_CMD_ADDRESS_DEVICE << 10) | (slotId << 24));
@@ -355,12 +391,12 @@ static bool AddressDevice(XHCI* x, uint32_t slotId, uint32_t port, uint32_t spee
 }
 
 // Brings one connected port from "device present" to "addressed device".
-static void EnumeratePort(XHCI* x, uint32_t port) {
+static void EnumeratePort(XHCI* x, uint32_t port, bool forceReset) {
     uint32_t sc = Rd32(x->op, OP_PORTSC(port));
     if (!(sc & PORTSC_CCS)) return;
 
     // USB3 ports come up enabled after link training; USB2 ports need a reset.
-    if (!(sc & PORTSC_PED) && !XHCI_PortReset(x, port)) {
+    if ((forceReset || !(sc & PORTSC_PED)) && !XHCI_PortReset(x, port)) {
         print("xHCI: port %u reset failed\n", port + 1);
         return;
     }
@@ -373,13 +409,89 @@ static void EnumeratePort(XHCI* x, uint32_t port) {
 
     uint32_t slot = EnableSlot(x);
     if (slot == 0) return;
-    if (!AddressDevice(x, slot, port, speed)) return;
+    if (!AddressDevice(x, slot, port, speed)) {
+        if (x->devs[slot]) XHCI_TeardownDevice(x, x->devs[slot]);
+        else               (void) XHCI_DisableSlot(x, slot);
+        return;
+    }
+
     XHCIDevice* dev = x->devs[slot];
-    if (IdentifyDevice(x, dev) && USB_SetupKeyboard(x, dev))
-        (void) USB_StartKeyboard(x, dev);
+    if (!IdentifyDevice(x, dev)) {
+        XHCI_TeardownDevice(x, x->devs[slot]);
+        return;
+    }
+    if (!USB_KeyboardSetup(x, dev)) {
+        if (!dev->noKbd) XHCI_TeardownDevice(x, dev);
+        return;
+    }
+    if (!USB_KeyboardStart(x, dev)) XHCI_TeardownDevice(x, dev);
 }
 
 // Maps the controller, resets it, builds the DCBAA, command ring and
+static void ServicePort(XHCI* x, uint32_t port) {
+    uint32_t sc = Rd32(x->op, OP_PORTSC(port));
+    // Ack only the change bits we saw. A change that arrives later will raise
+    // a new event, but only if its bit is clear, so acking matters.
+    Wr32(x->op, OP_PORTSC(port), (sc & PORTSC_KEEP) | (sc & PORTSC_CHANGES));
+
+    bool connected = (sc & PORTSC_CCS) != 0;
+    bool force     = x->portForceReset[port];
+    x->portForceReset[port] = false;
+
+    XHCIDevice* d = XHCI_DeviceOnPort(x, port);
+    if (d && (!connected || (sc & PORTSC_CSC))) {
+        print("USB: device removed from port %u\n", port + 1);
+        XHCI_TeardownDevice(x, d);
+        d = NULL;
+    }
+    if (!d && connected) {
+        print("USB: device connected on port %u\n", port + 1);
+        DelayMs(100);
+        EnumeratePort(x, port, force);
+    }
+}
+
+void XHCI_ServicePorts(XHCI *x) {
+    for (uint32_t p = 0; p < x->maxPorts; p++) {
+        if (!x->portPending[p]) continue;
+        x->portPending[p] = false;
+        ServicePort(x, p);
+    }
+}
+
+static void ServiceDevices(XHCI* x) {
+    for (uint32_t s = 1; s <= x->maxSlots; s++) {
+        XHCIDevice* d = x->devs[s];
+        if (!d || !d->kbdRecover) continue;
+
+        // Unplugged: the port event tears the device down, nothing to recover.
+        if (!(Rd32(x->op, OP_PORTSC(d->port)) & PORTSC_CCS)) { d->kbdRecover = false; continue; }
+
+        if (++d->kbdFailures <= 3 && USB_KeyboardRecover(x, d)) continue;
+
+        // Endpoint recovery isn't working: kill the slot and re-enumerate with a port reset.
+        uint32_t port = d->port;
+        print("USB: recovery failed, resetting port %u\n", port + 1);
+        XHCI_TeardownDevice(x, d);
+        x->portForceReset[port] = true;
+        x->portPending[port]    = true;
+    }
+}
+
+// Drains the event ring. Call regularly until MSI replaces polling.
+void XHCI_Poll(void) {
+    XHCI* x = g_xhci;
+    if (!x || x->serviceing) return;
+
+    XHCI_PumpEvents(x);
+    USB_KeyboardTick();
+
+    x->serviceing = true;
+    XHCI_ServicePorts(x);
+    ServiceDevices(x);
+    x->serviceing = false;
+}
+
 // event ring, starts it, sends a NOOP command and lists connected ports.
 bool XHCI_Init(PCIDeviceHeader* pci) {
     uint64_t barSize;
@@ -470,14 +582,13 @@ bool XHCI_Init(PCIDeviceHeader* pci) {
     DelayMs(50);
     for (uint32_t i = 0; i < x->maxPorts; i++) {
         uint32_t sc = Rd32(x->op, OP_PORTSC(i));
-        if (!(sc & PORTSC_PP)) {
+        if (!(sc & PORTSC_PP))
             Wr32(x->op, OP_PORTSC(i), (sc & PORTSC_KEEP) | PORTSC_PP);
-            continue;
-        }
-        if (sc & PORTSC_CCS) EnumeratePort(x, i);
+        x->portPending[i] = true;
     }
 
     g_xhci = x;
+    XHCI_Poll();
     print("xHCI: %u slots, %u ports\n", x->maxSlots, x->maxPorts);
     return true;
 }

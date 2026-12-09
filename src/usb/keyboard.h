@@ -3,11 +3,14 @@
 
 #include "xhci.h"
 
-void USB_Keyboard_Report(const uint8_t report[8]);
-void USB_Keyboard_Tick(void);
+void USB_KeyboardReport(const uint8_t report[8]);
+void USB_KeyboardTick(void);
+void USB_KeyboardReset(void);
 
-bool USB_SetupKeyboard(XHCI* x, XHCIDevice* d);
-bool USB_StartKeyboard(XHCI* x, XHCIDevice* d);
+bool USB_KeyboardSetup(XHCI* x, XHCIDevice* d);
+bool USB_KeyboardStart(XHCI* x, XHCIDevice* d);
 void USB_KeyboardEvent(XHCI* x, XHCIDevice* d, uint32_t code);
+void USB_KeyboardRingRewind(XHCIDevice* d);
+bool USB_KeyboardRecover(XHCI* x, XHCIDevice* d);
 
 #endif // !USB_KEYBOARD_HEADER

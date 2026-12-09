@@ -4,6 +4,7 @@
 #include "xhci.h"
 #include "../memory.h"
 #include "../userinput/keyboard.h"
+#include <stdint.h>
 
 #define MOD_SHIFT        (0x02 | 0x20)
 #define MOD_OTHER        (0x01 | 0x04 | 0x08 | 0x10 | 0x40 | 0x80)
@@ -58,9 +59,24 @@ static bool InList(const uint8_t* list, uint8_t usage) {
     return false;
 }
 
+void USB_KeyboardReset(void) {
+    MEM_Set(g_prevKeys, 0, sizeof(g_prevKeys));
+    g_mods = 0;
+    g_repeatUsage = 0;
+}
+
+void USB_KeyboardRingRewind(XHCIDevice *d) {
+    MEM_Set((void*) d->kbdRing, 0, MEM_FRAME_SIZE);
+    d->kbdRing[RING_TRBS - 1].param = (uint64_t) d->kbdRing;
+    d->kbdRing[RING_TRBS - 1].control = (TRB_LINK << 10) | TRB_TC;
+    d->kbdEnq   = 0;
+    d->kbdCycle = 1;
+}
+
+
 // Boot report: [modifiers, reserved, key1..key6]. Keys that are new compared
 // to the previous report are presses; keys that disappeared are releases.
-void USB_Keyboard_Report(const uint8_t r[8]) {
+void USB_KeyboardReport(const uint8_t r[8]) {
     const uint8_t* keys = r + 2;
     if (keys[0] == USAGE_ROLLOVER) return;
 
@@ -88,7 +104,7 @@ void USB_Keyboard_Report(const uint8_t r[8]) {
 }
 
 // USB keyboards only report changes, so a held key is repeated by the host.
-void USB_Keyboard_Tick(void) {
+void USB_KeyboardTick(void) {
     if (!g_repeatUsage) return;
     uint64_t now = Now();
     if (now < g_nextRepeat) return;
@@ -110,16 +126,51 @@ static void KbdQueue(XHCI* x, XHCIDevice* d) {
 // A report arrived (or the transfer failed).
 void USB_KeyboardEvent(XHCI* x, XHCIDevice* d, uint32_t code) {
     if (code != 1 && code != 13) {
-        print("KBD: transfer error, code %u (endpoint halted, not re-armed)\n", code);
+        print("KBD: transfer error, code %u\n", code);
+        d->kbdActive = false;
+        d->kbdRecover = true;
+        d->kbdLastCode = code;
         return;
     }
-    USB_Keyboard_Report(d->kbdBuf);
+    d->kbdFailures = 0;
+    USB_KeyboardReport(d->kbdBuf);
     KbdQueue(x, d);
+}
+
+bool USB_KeyboardRecover(XHCI *x, XHCIDevice *d) {
+    d->kbdRecover = false;
+
+    volatile uint32_t* outEp = XHCI_Ctx(x, d->devCtx, d->kbdDci);
+    uint32_t state = outEp[0] & 7;
+    uint32_t code, slot;
+    print("USB: recovering keyboard endpoint (code %u, ep state %u)\n", d->kbdLastCode, state);
+
+    if (state == 2) {
+        XHCI_CmdSubmit(x, 0, 0, (TRB_CMD_RESET_ENDPOINT << 10) | (d->kbdDci << 16) | (d->slotId << 24));
+        if (!XHCI_CmdWait(x, &code, &slot) || code != 1) return false;
+        state = outEp[0] & 7;
+    }
+
+    if (state == 3) {
+        USB_KeyboardRingRewind(d);
+        XHCI_CmdSubmit(x, (uint64_t) d->kbdRing | 1, 0,
+                  (TRB_CMD_SET_TR_DEQUEUE << 10) | (d->kbdDci << 16) | (d->slotId << 24));
+        if (!XHCI_CmdWait(x, &code, &slot) || code != 1) return false;
+    } else if (state != 1) {
+        return false;
+    }
+
+    if (d->kbdLastCode == 6)
+        (void) XHCI_SendRequest(x, d, 0x02, USB_REQ_CLEAR_FEATURE, 0, d->kbd.epAddress);
+
+    d->kbdActive = true;
+    KbdQueue(x, d);
+    return true;
 }
 
 // Reads the full configuration descriptor, locates a HID boot keyboard and
 // puts both the device and the keyboard interface into the state we want.
-bool USB_SetupKeyboard(XHCI* x, XHCIDevice* d) {
+bool USB_KeyboardSetup(XHCI* x, XHCIDevice* d) {
     uint8_t* buf = d->ctrlBuf;
 
     // 9 bytes first to learn wTotalLength, then the whole thing
@@ -134,6 +185,7 @@ bool USB_SetupKeyboard(XHCI* x, XHCIDevice* d) {
     USBBootKeyboard kbd;
     if (!USB_FindBootKeyboard(buf, total, &kbd)) {
         print("USB: no HID boot keyboard on this device\n");
+        d->noKbd = true;
         return false;
     }
     print("USB: HID boot keyboard: config %u, interface %u, ep %X, mps %u, interval %u\n",
@@ -152,7 +204,7 @@ bool USB_SetupKeyboard(XHCI* x, XHCIDevice* d) {
 
 // Adds the keyboard's interrupt IN endpoint to the device and starts
 // receiving reports.
-bool USB_StartKeyboard(XHCI* x, XHCIDevice* d) {
+bool USB_KeyboardStart(XHCI* x, XHCIDevice* d) {
     const USBBootKeyboard* k = &d->kbd;
     uint32_t dci = (k->epAddress & 0xF) * 2 + ((k->epAddress & 0x80) ? 1 : 0);
 

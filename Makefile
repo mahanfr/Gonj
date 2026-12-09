@@ -68,6 +68,7 @@ run: bundle
     -drive if=pflash,format=raw,unit=1,file=./bootloader/OVMFbin/OVMF_VARS.fd \
     -drive file=$(TARGET) \
 	-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
+	-monitor telnet:127.0.0.1:5555,server,nowait \
     -net none -m 256M -k en-us \
 	-vga std -display sdl \
 	-serial stdio -d guest_errors

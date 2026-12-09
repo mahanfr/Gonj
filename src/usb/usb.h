@@ -9,6 +9,7 @@
 #define USB_DESC_INTERFACE        0x04
 #define USB_DESC_ENDPOINT         0x05
 
+#define USB_REQ_CLEAR_FEATURE     0x01
 #define USB_REQ_GET_DESCRIPTOR    0x06
 #define USB_REQ_SET_CONFIGURATION 0x09
 
