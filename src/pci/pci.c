@@ -25,7 +25,7 @@ static void EnumerateFunction(uint64_t deviceAddress, uint64_t func) {
         (void) AHCI_AHCIDriver(pciDeviceHeader);
     } else if (pciDeviceHeader->Class == 0x0C && pciDeviceHeader->subclass == 0x03 &&
             pciDeviceHeader->progIF == 0x30) {
-        (void) XHCI_Init(pciDeviceHeader);
+        (void) USB_Init(pciDeviceHeader);
     }
 }
 

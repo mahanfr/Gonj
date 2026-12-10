@@ -1,15 +1,15 @@
 #include "usb.h"
 
-// Walks a configuration descriptor blob (config + interfaces + endpoints +
-// class descriptors) and returns the first HID boot keyboard interface
-// (alternate setting 0) together with its interrupt IN endpoint.
-bool USB_FindBootKeyboard(const uint8_t* cfg, uint32_t len, USBBootKeyboard* out) {
+// Walks a configuration descriptor blob and returns the first interrupt IN
+// endpoint of the first matching interface (alternate setting 0). USB_ANY
+// matches any subclass or protocol.
+bool FindIntrEp(const uint8_t* cfg, uint32_t len, uint8_t cls, uint8_t sub, uint8_t proto, USBIntrEp* out) {
     if (len < sizeof(USBConfigDescriptor)) return false;
     const USBConfigDescriptor* c = (const USBConfigDescriptor*) cfg;
     if (c->bDescriptorType != USB_DESC_CONFIG || c->bLength < sizeof(USBConfigDescriptor)) return false;
 
     uint32_t total = c->wTotalLength < len ? c->wTotalLength : len;
-    bool inKeyboard = false;
+    bool match = false;
 
     uint32_t off = c->bLength;
     while (off + 2 <= total) {
@@ -19,15 +19,15 @@ bool USB_FindBootKeyboard(const uint8_t* cfg, uint32_t len, USBBootKeyboard* out
 
         if (dtype == USB_DESC_INTERFACE && dlen >= sizeof(USBInterfaceDescriptor)) {
             const USBInterfaceDescriptor* i = (const USBInterfaceDescriptor*)(cfg + off);
-            inKeyboard = i->bAlternateSetting == 0
-                      && i->bInterfaceClass    == USB_CLASS_HID
-                      && i->bInterfaceSubClass == HID_SUBCLASS_BOOT
-                      && i->bInterfaceProtocol == HID_PROTOCOL_KEYBOARD;
-            if (inKeyboard) {
+            match = i->bAlternateSetting == 0
+                 && i->bInterfaceClass    == cls
+                 && (sub   == USB_ANY || i->bInterfaceSubClass == sub)
+                 && (proto == USB_ANY || i->bInterfaceProtocol == proto);
+            if (match) {
                 out->configValue     = c->bConfigurationValue;
                 out->interfaceNumber = i->bInterfaceNumber;
             }
-        } else if (dtype == USB_DESC_ENDPOINT && dlen >= sizeof(USBEndpointDescriptor) && inKeyboard) {
+        } else if (dtype == USB_DESC_ENDPOINT && dlen >= sizeof(USBEndpointDescriptor) && match) {
             const USBEndpointDescriptor* e = (const USBEndpointDescriptor*)(cfg + off);
             if ((e->bmAttributes & 3) == 3 && (e->bEndpointAddress & 0x80)) {
                 out->epAddress   = e->bEndpointAddress;

@@ -1,4 +1,3 @@
-#include "../io/register.h"
 #include "../graphics/basic_graphics.h"
 #include "keyboard.h"
 #include "xhci.h"
@@ -59,13 +58,13 @@ static bool InList(const uint8_t* list, uint8_t usage) {
     return false;
 }
 
-void USB_KeyboardReset(void) {
+void KeyboardReset(void) {
     MEM_Set(g_prevKeys, 0, sizeof(g_prevKeys));
     g_mods = 0;
     g_repeatUsage = 0;
 }
 
-void USB_KeyboardRingRewind(XHCIDevice *d) {
+static void RingRewind(XHCIDevice* d) {
     MEM_Set((void*) d->kbdRing, 0, MEM_FRAME_SIZE);
     d->kbdRing[RING_TRBS - 1].param = (uint64_t) d->kbdRing;
     d->kbdRing[RING_TRBS - 1].control = (TRB_LINK << 10) | TRB_TC;
@@ -73,10 +72,9 @@ void USB_KeyboardRingRewind(XHCIDevice *d) {
     d->kbdCycle = 1;
 }
 
-
 // Boot report: [modifiers, reserved, key1..key6]. Keys that are new compared
 // to the previous report are presses; keys that disappeared are releases.
-void USB_KeyboardReport(const uint8_t r[8]) {
+static void Report(const uint8_t r[8]) {
     const uint8_t* keys = r + 2;
     if (keys[0] == USAGE_ROLLOVER) return;
 
@@ -104,7 +102,7 @@ void USB_KeyboardReport(const uint8_t r[8]) {
 }
 
 // USB keyboards only report changes, so a held key is repeated by the host.
-void USB_KeyboardTick(void) {
+void KeyboardTick(void) {
     if (!g_repeatUsage) return;
     uint64_t now = Now();
     if (now < g_nextRepeat) return;
@@ -116,15 +114,11 @@ void USB_KeyboardTick(void) {
 
 // Queues one Normal TRB for the next 8-byte report and rings the endpoint doorbell.
 static void KbdQueue(XHCI* x, XHCIDevice* d) {
-    MEM_Set(d->kbdBuf, 0, 8);
-    XHCI_RingPush(d->kbdRing, &d->kbdEnq, &d->kbdCycle, (uint64_t) d->kbdBuf, 8,
-             (TRB_NORMAL << 10) | TRB_ISP | TRB_IOC);
-    Barrier();
-    Wr32(x->db, 4 * d->slotId, d->kbdDci);
+    XHCI_QueueIntr(x, d, d->kbdRing, &d->kbdEnq, &d->kbdCycle, d->kbdDci, d->kbdBuf, 8);
 }
 
 // A report arrived (or the transfer failed).
-void USB_KeyboardEvent(XHCI* x, XHCIDevice* d, uint32_t code) {
+void KeyboardEvent(XHCI* x, XHCIDevice* d, uint32_t code) {
     if (code != 1 && code != 13) {
         print("KBD: transfer error, code %u\n", code);
         d->kbdActive = false;
@@ -133,16 +127,16 @@ void USB_KeyboardEvent(XHCI* x, XHCIDevice* d, uint32_t code) {
         return;
     }
     d->kbdFailures = 0;
-    USB_KeyboardReport(d->kbdBuf);
+    Report(d->kbdBuf);
     KbdQueue(x, d);
 }
 
-bool USB_KeyboardRecover(XHCI *x, XHCIDevice *d) {
+bool KeyboardRecover(XHCI* x, XHCIDevice* d) {
     d->kbdRecover = false;
 
     volatile uint32_t* outEp = XHCI_Ctx(x, d->devCtx, d->kbdDci);
     uint32_t state = outEp[0] & 7;
-    uint32_t code, slot;
+    uint32_t code = 0, slot = 0;
     print("USB: recovering keyboard endpoint (code %u, ep state %u)\n", d->kbdLastCode, state);
 
     if (state == 2) {
@@ -152,7 +146,7 @@ bool USB_KeyboardRecover(XHCI *x, XHCIDevice *d) {
     }
 
     if (state == 3) {
-        USB_KeyboardRingRewind(d);
+        RingRewind(d);
         XHCI_CmdSubmit(x, (uint64_t) d->kbdRing | 1, 0,
                   (TRB_CMD_SET_TR_DEQUEUE << 10) | (d->kbdDci << 16) | (d->slotId << 24));
         if (!XHCI_CmdWait(x, &code, &slot) || code != 1) return false;
@@ -170,20 +164,12 @@ bool USB_KeyboardRecover(XHCI *x, XHCIDevice *d) {
 
 // Reads the full configuration descriptor, locates a HID boot keyboard and
 // puts both the device and the keyboard interface into the state we want.
-bool USB_KeyboardSetup(XHCI* x, XHCIDevice* d) {
-    uint8_t* buf = d->ctrlBuf;
+bool KeyboardSetup(XHCI* x, XHCIDevice* d) {
+    uint16_t total;
+    if (!XHCI_ReadConfigDescriptor(x, d, &total)) return false;
 
-    // 9 bytes first to learn wTotalLength, then the whole thing
-    if (!XHCI_GetDescriptor(x, d, USB_DESC_CONFIG, 0, sizeof(USBConfigDescriptor), buf)) return false;
-    uint16_t total = ((USBConfigDescriptor*) buf)->wTotalLength;
-    if (total < sizeof(USBConfigDescriptor) || total > MEM_FRAME_SIZE) {
-        print("USB: bad config descriptor length %u\n", total);
-        return false;
-    }
-    if (!XHCI_GetDescriptor(x, d, USB_DESC_CONFIG, 0, total, buf)) return false;
-
-    USBBootKeyboard kbd;
-    if (!USB_FindBootKeyboard(buf, total, &kbd)) {
+    USBIntrEp kbd;
+    if (!FindIntrEp(d->ctrlBuf, total, USB_CLASS_HID, HID_SUBCLASS_BOOT, HID_PROTOCOL_KEYBOARD, &kbd)) {
         print("USB: no HID boot keyboard on this device\n");
         d->noKbd = true;
         return false;
@@ -204,46 +190,13 @@ bool USB_KeyboardSetup(XHCI* x, XHCIDevice* d) {
 
 // Adds the keyboard's interrupt IN endpoint to the device and starts
 // receiving reports.
-bool USB_KeyboardStart(XHCI* x, XHCIDevice* d) {
-    const USBBootKeyboard* k = &d->kbd;
-    uint32_t dci = (k->epAddress & 0xF) * 2 + ((k->epAddress & 0x80) ? 1 : 0);
-
-    d->kbdRing = XHCI_DmaAlloc(1, x->s64);
-    d->kbdBuf  = XHCI_DmaAlloc(1, x->s64);
-    if (!d->kbdRing || !d->kbdBuf) return false;
+bool KeyboardStart(XHCI* x, XHCIDevice* d) {
+    if (!XHCI_AddIntrEndpoint(x, d, &d->kbd, 0, &d->kbdRing, &d->kbdBuf, &d->kbdDci)) return false;
     d->kbdCycle = 1;
-    d->kbdDci   = dci;
-    d->kbdRing[RING_TRBS - 1].param   = (uint64_t) d->kbdRing;
-    d->kbdRing[RING_TRBS - 1].control = (TRB_LINK << 10) | TRB_TC;
 
-    // Input context: add the slot context (A0) and this endpoint (A<dci>)
-    MEM_Set(d->inCtx, 0, MEM_FRAME_SIZE);
-    volatile uint32_t* icc = XHCI_Ctx(x, d->inCtx, 0);
-    icc[1] = (1u << 0) | (1u << dci);
-
-    // Slot context: copy the controller's current one, raise "context entries" to our DCI
-    volatile uint32_t* inSlot  = XHCI_Ctx(x, d->inCtx, 1);
-    volatile uint32_t* outSlot = XHCI_Ctx(x, d->devCtx, 0);
-    for (uint32_t i = 0; i < x->ctxSize / 4; i++) inSlot[i] = outSlot[i];
-    inSlot[0] = (inSlot[0] & ~(0x1Fu << 27)) | (dci << 27);
-
-    // Endpoint context: interrupt IN (type 7), CErr 3
-    volatile uint32_t* ep = XHCI_Ctx(x, d->inCtx, dci + 1);
-    ep[0] = XHCI_EpInterval(d->speed, k->epInterval) << 16;
-    ep[1] = (3u << 1) | (7u << 3) | ((uint32_t) k->epMaxPacket << 16);
-    ep[2] = (uint32_t)(uint64_t) d->kbdRing | 1;             // dequeue cycle state = 1
-    ep[3] = (uint32_t)((uint64_t) d->kbdRing >> 32);
-    ep[4] = 8 | (8u << 16);                                  // avg TRB length | max ESIT payload
-
-    uint32_t code, slot;
-    XHCI_CmdSubmit(x, (uint64_t) d->inCtx, 0, (TRB_CMD_CONF_ENDPOINT << 10) | (d->slotId << 24));
-    if (!XHCI_CmdWait(x, &code, &slot) || code != 1) {
-        print("xHCI: Configure Endpoint failed, code %u\n", code);
-        return false;
-    }
-
-    volatile uint32_t* outEp = XHCI_Ctx(x, d->devCtx, dci);
-    print("xHCI: keyboard endpoint DCI %u configured, state %u (1 = running)\n", dci, outEp[0] & 7);
+    volatile uint32_t* outEp = XHCI_Ctx(x, d->devCtx, d->kbdDci);
+    print("xHCI: keyboard endpoint DCI %u configured, state %u (1 = running)\n",
+          d->kbdDci, outEp[0] & 7);
 
     d->kbdActive = true;
     KbdQueue(x, d);

@@ -55,5 +55,5 @@ void _start(UEFIBootData* uefiBootData) {
 
     print("Kernel Initialized.\n");
 
-    while (true) { XHCI_Poll(); asm ("hlt"); }
+    while (true) { USB_Poll(); asm ("hlt"); }
 }

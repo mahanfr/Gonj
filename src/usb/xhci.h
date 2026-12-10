@@ -1,5 +1,5 @@
-#ifndef USB_XCHI_HEADER
-#define USB_XCHI_HEADER
+#ifndef USB_XHCI_HEADER
+#define USB_XHCI_HEADER
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -89,7 +89,16 @@ typedef struct {
 } XferResult;
 
 typedef struct {
-    uint32_t slotId, port, speed;
+    uint32_t slotId, port, speed;               // port is always the root port
+
+    // topology
+    uint32_t parentSlot;                        // 0 = attached to a root port
+    uint32_t parentPort;                        // 1-based port on the parent hub
+    uint32_t depth;                             // hubs above this device
+    uint32_t routeString;
+    uint32_t ttSlot, ttPort;                    // transaction translator for LS/FS behind a HS hub
+    uint8_t  devClass;
+
     void* devCtx;
     void* inCtx;
     volatile XHCI_TRB* ep0Ring;
@@ -97,13 +106,24 @@ typedef struct {
     uint32_t ep0Mps;
     uint8_t* ctrlBuf;
     XferResult xfer[32];
-    USBBootKeyboard kbd;
+
+    // keyboard class
+    USBIntrEp kbd;
     bool hasKbd, noKbd;
     volatile XHCI_TRB* kbdRing;
     uint32_t kbdEnq, kbdCycle, kbdDci;
     uint8_t* kbdBuf;
     bool kbdActive, kbdRecover;
     uint32_t kbdLastCode, kbdFailures;
+
+    // hub class
+    bool isHub;
+    uint32_t hubPorts, hubMask, hubPending, hubDci, hubLen;
+    uint8_t childSlot[16];                      // slot on hub port n+1, 0 = empty
+    volatile XHCI_TRB* hubRing;
+    uint32_t hubEnq, hubCycle;
+    uint8_t* hubBuf;
+    bool hubActive, hubRecover;
 } XHCIDevice;
 
 typedef struct {
@@ -121,38 +141,25 @@ typedef struct {
     uint32_t cmdCode, cmdSlot;
     bool portPending[256];
     bool portForceReset[256];
-    bool serviceing;
+    bool servicing;
 } XHCI;
 
 _Static_assert(sizeof(XHCI_TRB) == 16, "TRB must be 16 bytes");
 _Static_assert(sizeof(XHCI_ERSTEntry) == 16, "ERST entry must be 16 bytes");
 
+// controller entry points
+bool USB_Init(PCIDeviceHeader* pci);
+void USB_Poll(void);
+
 volatile uint32_t* XHCI_Ctx(XHCI* x, void* base, uint32_t index);
-bool  XHCI_NextEvent(XHCI* x, XHCI_TRB* out, uint32_t timeoutMs);
-void  XHCI_HandleEvent(XHCI* x, const XHCI_TRB* ev);
-void  XHCI_PumpEvents(XHCI* x);
-void* XHCI_DmaAlloc(uint64_t pages, bool s64);
-void  XHCI_DmaFree(volatile void* p);
-bool  XHCI_CmdWait(XHCI* x, uint32_t* code, uint32_t* slot);
-bool  XHCI_XferWait(XHCI* x, XferResult* r, uint64_t finalTrb, uint32_t timeoutMs);
-volatile XHCI_TRB* XHCI_RingPush(volatile XHCI_TRB* ring, uint32_t* enq, uint32_t* cycle,
-                                   uint64_t param, uint32_t status, uint32_t control);
+bool XHCI_CmdWait(XHCI* x, uint32_t* code, uint32_t* slot);
 void XHCI_CmdSubmit(XHCI* x, uint64_t param, uint32_t status, uint32_t control);
-uint32_t XHCI_EpInterval(uint32_t speed, uint32_t bInterval);
 bool XHCI_ControlTransfer(XHCI* x, XHCIDevice* d, const USBSetupPacket* setup, void* buf);
-bool XHCI_GetDescriptor(XHCI* x, XHCIDevice* d, uint8_t type, uint8_t index,
-                          uint16_t len, void* buf);
-bool XHCI_SendRequest(XHCI* x, XHCIDevice* d, uint8_t reqType, uint8_t req,
-                        uint16_t value, uint16_t index);
-bool XHCI_DisableSlot(XHCI* x, uint32_t slotId);
+bool XHCI_SendRequest(XHCI* x, XHCIDevice* d, uint8_t reqType, uint8_t req, uint16_t value, uint16_t index);
+bool XHCI_ReadConfigDescriptor(XHCI* x, XHCIDevice* d, uint16_t* totalOut);
+bool XHCI_AddIntrEndpoint(XHCI* x, XHCIDevice* d, const USBIntrEp* ep, uint32_t ttt, volatile XHCI_TRB** ring, uint8_t** buf, uint32_t* dci);
+void XHCI_QueueIntr(XHCI* x, XHCIDevice* d, volatile XHCI_TRB* ring, uint32_t* enq, uint32_t* cycle, uint32_t dci, uint8_t* buf, uint32_t len);
+void XHCI_BringUpDevice(XHCI* x, uint32_t rootPort, uint32_t speed, XHCIDevice* parent, uint32_t parentPort);
 void XHCI_TeardownDevice(XHCI* x, XHCIDevice* d);
-bool XHCI_PortReset(XHCI* x, uint32_t port);
-XHCIDevice* XHCI_DeviceOnPort(XHCI* x, uint32_t port);
-void XHCI_ServicePort(XHCI* x, uint32_t port);
-void XHCI_ServicePorts(XHCI* x);
-
-
-bool XHCI_Init(PCIDeviceHeader* pci);
-void XHCI_Poll(void);
 
 #endif // !USB_XCHI_HEADER

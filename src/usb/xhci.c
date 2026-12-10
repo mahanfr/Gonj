@@ -7,6 +7,7 @@
 #include "../paging/page_frame_allocator.h"
 #include "../io/register.h"
 #include "keyboard.h"
+#include "hub.h"
 #include "usb.h"
 
 static XHCI* g_xhci;
@@ -18,7 +19,7 @@ volatile uint32_t* XHCI_Ctx(XHCI* x, void* base, uint32_t index) {
 }
 
 // Pops the next event TRB (if its cycle bit matches) and advances ERDP.
-bool XHCI_NextEvent(XHCI* x, XHCI_TRB* out, uint32_t timeoutMs) {
+static bool NextEvent(XHCI* x, XHCI_TRB* out, uint32_t timeoutMs) {
     for (uint32_t i = 0;; i++) {
         volatile XHCI_TRB* t = &x->evRing[x->evDeq];
         uint32_t ctl = t->control;
@@ -37,7 +38,7 @@ bool XHCI_NextEvent(XHCI* x, XHCI_TRB* out, uint32_t timeoutMs) {
 }
 
 // Routes one event to wherever its waiter will look for it.
-void XHCI_HandleEvent(XHCI* x, const XHCI_TRB* ev) {
+static void HandleEvent(XHCI* x, const XHCI_TRB* ev) {
     switch (TRB_TYPE(ev->control)) {
     case EVT_CMD_DONE:
         x->cmdCode = ev->status >> 24;
@@ -51,7 +52,11 @@ void XHCI_HandleEvent(XHCI* x, const XHCI_TRB* ev) {
         if (!d) break;
 
         if (d->kbdActive && dci == d->kbdDci) {
-            USB_KeyboardEvent(x, d, ev->status >> 24);
+            KeyboardEvent(x, d, ev->status >> 24);
+            break;
+        }
+        if (d->hubActive && dci == d->hubDci) {
+            HubEvent(x, d, ev->status >> 24);
             break;
         }
         XferResult* r = &d->xfer[dci];
@@ -72,27 +77,27 @@ void XHCI_HandleEvent(XHCI* x, const XHCI_TRB* ev) {
 }
 
 // Drains every pending event through HandleEvent.
-void XHCI_PumpEvents(XHCI* x) {
+static void PumpEvents(XHCI* x) {
     XHCI_TRB ev;
-    while (XHCI_NextEvent(x, &ev, 0)) XHCI_HandleEvent(x, &ev);
+    while (NextEvent(x, &ev, 0)) HandleEvent(x, &ev);
 }
 
 // Allocates zeroed, page-aligned, physically contiguous DMA memory
 // (RAM is identity-mapped, so the pointer is also the physical address).
-void* XHCI_DmaAlloc(uint64_t pages, bool s64) {
+static void* DmaAlloc(uint64_t pages, bool s64) {
     void* p = PFA_RequestContiguous(pages, s64 ? 0 : 0x100000000ULL);
     if (p) MEM_Set(p, 0, pages * MEM_FRAME_SIZE);
     return p;
 }
 
-void XHCI_DmaFree(volatile void *p) {
+static void DmaFree(volatile void* p) {
     if (p) PFA_FreePage((void*) p);
 }
 
 // Waits for the next Command Completion Event. Hotplug events are skipped.
 bool XHCI_CmdWait(XHCI* x, uint32_t* code, uint32_t* slot) {
     for (uint32_t i = 0; i < 2000; i++) {
-        XHCI_PumpEvents(x);
+        PumpEvents(x);
         if (x->cmdDone) {
             x->cmdDone = false;
             *code = x->cmdCode;
@@ -107,9 +112,9 @@ bool XHCI_CmdWait(XHCI* x, uint32_t* code, uint32_t* slot) {
 // Waits for the transfer event that belongs to finalTrb. Events for earlier
 // TRBs of the same transfer (e.g. a short data stage) are accepted and skipped;
 // an error code on any of them fails the transfer.
-bool XHCI_XferWait(XHCI* x, XferResult* r, uint64_t finalTrb, uint32_t timeoutMs) {
+static bool XferWait(XHCI* x, XferResult* r, uint64_t finalTrb, uint32_t timeoutMs) {
     for (uint32_t i = 0; i < timeoutMs; i++) {
-        XHCI_PumpEvents(x);
+        PumpEvents(x);
         if (r->done) {
             r->done = false;
             if (r->code != 1 && r->code != 13) {
@@ -126,7 +131,7 @@ bool XHCI_XferWait(XHCI* x, XferResult* r, uint64_t finalTrb, uint32_t timeoutMs
 
 // Queues one TRB on a ring that ends in a link TRB, flipping the producer
 // cycle bit on wrap. Returns the TRB so the caller can match its event.
-volatile XHCI_TRB* XHCI_RingPush(volatile XHCI_TRB* ring, uint32_t* enq, uint32_t* cycle,
+static volatile XHCI_TRB* RingPush(volatile XHCI_TRB* ring, uint32_t* enq, uint32_t* cycle,
                                    uint64_t param, uint32_t status, uint32_t control) {
     volatile XHCI_TRB* t = &ring[*enq];
     t->param  = param;
@@ -144,14 +149,14 @@ volatile XHCI_TRB* XHCI_RingPush(volatile XHCI_TRB* ring, uint32_t* enq, uint32_
 
 // Queues one command TRB, handles the link-TRB wrap and rings doorbell 0.
 void XHCI_CmdSubmit(XHCI* x, uint64_t param, uint32_t status, uint32_t control) {
-    XHCI_RingPush(x->cmdRing, &x->cmdEnq, &x->cmdCycle, param, status, control);
+    RingPush(x->cmdRing, &x->cmdEnq, &x->cmdCycle, param, status, control);
     Barrier();
     Wr32(x->db, 0, 0);
 }
 
 // Converts a descriptor bInterval into the xHCI endpoint context interval
 // exponent. Speed IDs: 1 = FS, 2 = LS, 3 = HS, 4+ = SS.
-uint32_t XHCI_EpInterval(uint32_t speed, uint32_t bInterval) {
+static uint32_t EpInterval(uint32_t speed, uint32_t bInterval) {
     if (bInterval == 0) bInterval = 1;
     if (speed >= 3) {                              // HS/SS: already an exponent (2^(n-1) microframes)
         if (bInterval > 16) bInterval = 16;
@@ -163,7 +168,6 @@ uint32_t XHCI_EpInterval(uint32_t speed, uint32_t bInterval) {
     if (exp > 10) exp = 10;
     return exp;
 }
-
 
 // Runs one control transfer on EP0. buf must be DMA memory.
 bool XHCI_ControlTransfer(XHCI* x, XHCIDevice* d, const USBSetupPacket* setup, void* buf) {
@@ -178,23 +182,23 @@ bool XHCI_ControlTransfer(XHCI* x, XHCIDevice* d, const USBSetupPacket* setup, v
 
     // transfer type: none / OUT / IN
     uint32_t trt = !hasData ? 0 : (in ? 3 : 2);
-    XHCI_RingPush(d->ep0Ring, &d->ep0Enq, &d->ep0Cycle, setupParam, 8,
+    RingPush(d->ep0Ring, &d->ep0Enq, &d->ep0Cycle, setupParam, 8,
              (TRB_SETUP << 10) | TRB_IDT | (trt << 16));
 
     if (hasData) {
-        XHCI_RingPush(d->ep0Ring, &d->ep0Enq, &d->ep0Cycle, (uint64_t) buf, setup->wLength,
+        RingPush(d->ep0Ring, &d->ep0Enq, &d->ep0Cycle, (uint64_t) buf, setup->wLength,
                  (TRB_DATA << 10) | TRB_ISP | (in ? TRB_DIR_IN : 0));
     }
 
-    volatile XHCI_TRB* status = XHCI_RingPush(d->ep0Ring, &d->ep0Enq, &d->ep0Cycle, 0, 0,
+    volatile XHCI_TRB* status = RingPush(d->ep0Ring, &d->ep0Enq, &d->ep0Cycle, 0, 0,
              (TRB_STATUS << 10) | TRB_IOC | ((hasData && in) ? 0 : TRB_DIR_IN));
 
     Barrier();
     Wr32(x->db, 4 * d->slotId, 1);
-    return XHCI_XferWait(x, r, (uint64_t) status, 1000);
+    return XferWait(x, r, (uint64_t) status, 1000);
 }
 
-bool XHCI_GetDescriptor(XHCI* x, XHCIDevice* d, uint8_t type, uint8_t index,
+static bool GetDescriptor(XHCI* x, XHCIDevice* d, uint8_t type, uint8_t index,
                           uint16_t len, void* buf) {
     USBSetupPacket p = {
         .bmRequestType = 0x80,
@@ -207,7 +211,7 @@ bool XHCI_GetDescriptor(XHCI* x, XHCIDevice* d, uint8_t type, uint8_t index,
 }
 
 bool XHCI_SendRequest(XHCI* x, XHCIDevice* d, uint8_t reqType, uint8_t req,
-                        uint16_t value, uint16_t index) {
+                 uint16_t value, uint16_t index) {
     USBSetupPacket p = {
         .bmRequestType = reqType,
         .bRequest      = req,
@@ -218,8 +222,8 @@ bool XHCI_SendRequest(XHCI* x, XHCIDevice* d, uint8_t reqType, uint8_t req,
     return XHCI_ControlTransfer(x, d, &p, NULL);
 }
 
-bool XHCI_DisableSlot(XHCI* x, uint32_t slotId) {
-    uint32_t code, slot;
+static bool DisableSlot(XHCI* x, uint32_t slotId) {
+    uint32_t code = 0, slot = 0;
     XHCI_CmdSubmit(x, 0, 0, (TRB_CMD_DISABLE_SLOT << 10) | (slotId << 24));
     if (!XHCI_CmdWait(x, &code, &slot)) return false;
     return code == 1 || code == 11;
@@ -228,7 +232,7 @@ bool XHCI_DisableSlot(XHCI* x, uint32_t slotId) {
 // Resets a port and waits until it is enabled. PORTSC mixes RW1C bits
 // (PED, change bits) with plain RW bits, so every write goes through
 // PORTSC_KEEP.
-bool XHCI_PortReset(XHCI* x, uint32_t port) {
+static bool PortReset(XHCI* x, uint32_t port) {
     uint32_t off = OP_PORTSC(port);
 
     uint32_t sc = Rd32(x->op, off);
@@ -246,44 +250,55 @@ bool XHCI_PortReset(XHCI* x, uint32_t port) {
     return (sc & PORTSC_CCS) && (sc & PORTSC_PED);
 }
 
+// Tears down a device and everything behind it. A hub's children must go
+// first because their slots die with the hub.
 void XHCI_TeardownDevice(XHCI* x, XHCIDevice* d) {
     uint32_t slotId = d->slotId;
     d->kbdActive  = false;
     d->kbdRecover = false;
+    d->hubActive  = false;
+    d->hubRecover = false;
 
-    bool ok = XHCI_DisableSlot(x, slotId);
+    for (uint32_t i = 0; i < 16; i++) {
+        uint32_t child = d->childSlot[i];
+        if (child && x->devs[child]) XHCI_TeardownDevice(x, x->devs[child]);
+    }
+    if (d->parentSlot && x->devs[d->parentSlot] && d->parentPort >= 1 && d->parentPort <= 16)
+        x->devs[d->parentSlot]->childSlot[d->parentPort - 1] = 0;
+
+    bool ok = DisableSlot(x, slotId);
 
     x->dcbaa[slotId] = 0;
     x->devs[slotId]  = NULL;
-    if (d->hasKbd) USB_KeyboardReset();
+    if (d->hasKbd) KeyboardReset();
 
     if (!ok) {
         print("USB: Disable Slot %u failed, leaking its memory\n", slotId);
         return;
     }
-    XHCI_DmaFree(d->devCtx);  XHCI_DmaFree(d->inCtx);   XHCI_DmaFree(d->ep0Ring);
-    XHCI_DmaFree(d->ctrlBuf); XHCI_DmaFree(d->kbdRing); XHCI_DmaFree(d->kbdBuf);
+    DmaFree(d->devCtx);  DmaFree(d->inCtx);   DmaFree(d->ep0Ring);
+    DmaFree(d->ctrlBuf); DmaFree(d->kbdRing); DmaFree(d->kbdBuf);
+    DmaFree(d->hubRing); DmaFree(d->hubBuf);
     MEM_Free(d);
     print("USB: slot %u released (free memory %llu KiB)\n", slotId,
           (unsigned long long)(PFA_GetFreeMemorySize() / 1024));
 }
 
-XHCIDevice* XHCI_DeviceOnPort(XHCI* x, uint32_t port) {
+static XHCIDevice* DeviceOnPort(XHCI* x, uint32_t port) {
     for (uint32_t s = 1; s <= x->maxSlots; s++)
-        if (x->devs[s] && x->devs[s]->port == port) return x->devs[s];
+        if (x->devs[s] && x->devs[s]->port == port && x->devs[s]->parentSlot == 0)
+            return x->devs[s];
     return NULL;
 }
 
-
 // Asks the controller for a device slot. Returns the slot ID, or 0 on failure.
 static uint32_t EnableSlot(XHCI* x) {
-    uint32_t code, slot;
+    uint32_t code = 0, slot = 0;
     XHCI_CmdSubmit(x, 0, 0, TRB_CMD_ENABLE_SLOT << 10);
     if (!XHCI_CmdWait(x, &code, &slot)) { print("xHCI: Enable Slot timed out\n"); return 0; }
     if (code != 1) { print("xHCI: Enable Slot failed, code %u\n", code); return 0; }
     return slot;
 }
-
 
 // Default EP0 max packet size by port speed ID. Full speed is a guess
 // (8/16/32/64 are all legal); it gets corrected after the first descriptor read.
@@ -307,7 +322,7 @@ static bool EvaluateEp0(XHCI* x, XHCIDevice* d, uint32_t mps) {
     for (uint32_t i = 0; i < x->ctxSize / 4; i++) inEp[i] = outEp[i];
     inEp[1] = (inEp[1] & 0xFFFFu) | (mps << 16);
 
-    uint32_t code, slot;
+    uint32_t code = 0, slot = 0;
     XHCI_CmdSubmit(x, (uint64_t) d->inCtx, 0, (TRB_CMD_EVAL_CONTEXT << 10) | (d->slotId << 24));
     if (!XHCI_CmdWait(x, &code, &slot) || code != 1) {
         print("xHCI: Evaluate Context failed, code %u\n", code);
@@ -322,13 +337,14 @@ static bool EvaluateEp0(XHCI* x, XHCIDevice* d, uint32_t mps) {
 static bool IdentifyDevice(XHCI* x, XHCIDevice* d) {
     USBDeviceDescriptor* dd = (USBDeviceDescriptor*) d->ctrlBuf;
 
-    if (!XHCI_GetDescriptor(x, d, USB_DESC_DEVICE, 0, 8, dd)) return false;
+    if (!GetDescriptor(x, d, USB_DESC_DEVICE, 0, 8, dd)) return false;
 
     uint32_t mps = d->speed >= 4 ? (1u << dd->bMaxPacketSize0) : dd->bMaxPacketSize0;
     if (mps != d->ep0Mps && !EvaluateEp0(x, d, mps)) return false;
 
-    if (!XHCI_GetDescriptor(x, d, USB_DESC_DEVICE, 0, sizeof(USBDeviceDescriptor), dd)) return false;
+    if (!GetDescriptor(x, d, USB_DESC_DEVICE, 0, sizeof(USBDeviceDescriptor), dd)) return false;
 
+    d->devClass = dd->bDeviceClass;
     print("USB device: VID %X PID %X, class %u, bcdUSB %X, ep0 mps %u, %u config(s)\n",
           dd->idVendor, dd->idProduct, dd->bDeviceClass, dd->bcdUSB,
           d->ep0Mps, dd->bNumConfigurations);
@@ -337,18 +353,30 @@ static bool IdentifyDevice(XHCI* x, XHCIDevice* d) {
 
 // Builds the device/input contexts and EP0 transfer ring for a slot, then
 // issues Address Device (the controller sends SET_ADDRESS for us).
-static bool AddressDevice(XHCI* x, uint32_t slotId, uint32_t port, uint32_t speed) {
+static bool AddressDevice(XHCI* x, uint32_t slotId, uint32_t rootPort, uint32_t speed,
+                          XHCIDevice* parent, uint32_t parentPort) {
     XHCIDevice* dev = MEM_Malloc(sizeof(XHCIDevice));
     if (!dev) return false;
     MEM_Set(dev, 0, sizeof(XHCIDevice));
-    x->devs[slotId] = dev;
-    dev->slotId  = slotId;
-    dev->port    = port;
-    dev->speed   = speed;
-    dev->devCtx  = XHCI_DmaAlloc(1, x->s64);
-    dev->inCtx   = XHCI_DmaAlloc(1, x->s64);
-    dev->ep0Ring = XHCI_DmaAlloc(1, x->s64);
-    dev->ctrlBuf = XHCI_DmaAlloc(1, x->s64);
+    dev->slotId = slotId;
+    dev->port   = rootPort;
+    dev->speed  = speed;
+
+    dev->parentSlot  = parent ? parent->slotId : 0;
+    dev->parentPort  = parentPort;
+    dev->depth       = parent ? parent->depth + 1 : 0;
+    dev->routeString = parent ? (parent->routeString | (parentPort << (4 * parent->depth))) : 0;
+    if (parent) {
+        if (parent->speed == 3) { dev->ttSlot = parent->slotId; dev->ttPort = parentPort; }
+        else                    { dev->ttSlot = parent->ttSlot; dev->ttPort = parent->ttPort; }
+        parent->childSlot[parentPort - 1] = (uint8_t) slotId;
+    }
+    x->devs[slotId] = dev;                      // registered early so teardown can clean up
+
+    dev->devCtx  = DmaAlloc(1, x->s64);
+    dev->inCtx   = DmaAlloc(1, x->s64);
+    dev->ep0Ring = DmaAlloc(1, x->s64);
+    dev->ctrlBuf = DmaAlloc(1, x->s64);
     dev->ep0Mps  = DefaultEp0Mps(speed);
     if (!dev->devCtx || !dev->inCtx || !dev->ep0Ring || !dev->ctrlBuf) return false;
 
@@ -364,8 +392,9 @@ static bool AddressDevice(XHCI* x, uint32_t slotId, uint32_t port, uint32_t spee
 
     // Slot context: speed, one valid endpoint context, root hub port (1-based)
     volatile uint32_t* slot = XHCI_Ctx(x, dev->inCtx, 1);
-    slot[0] = (speed << 20) | (1u << 27);
-    slot[1] = (port + 1) << 16;
+    slot[0] = dev->routeString | (speed << 20) | (1u << 27);
+    slot[1] = (rootPort + 1) << 16;
+    slot[2] = (speed <= 2) ? (dev->ttSlot | (dev->ttPort << 8)) : 0;
 
     // EP0 context (DCI 1): control endpoint, CErr 3, ring pointer + dequeue cycle state
     volatile uint32_t* ep0 = XHCI_Ctx(x, dev->inCtx, 2);
@@ -376,7 +405,7 @@ static bool AddressDevice(XHCI* x, uint32_t slotId, uint32_t port, uint32_t spee
 
     x->dcbaa[slotId] = (uint64_t) dev->devCtx;
 
-    uint32_t code, evSlot;
+    uint32_t code = 0, evSlot = 0;
     XHCI_CmdSubmit(x, (uint64_t) dev->inCtx, 0, (TRB_CMD_ADDRESS_DEVICE << 10) | (slotId << 24));
     if (!XHCI_CmdWait(x, &code, &evSlot)) { print("xHCI: Address Device timed out\n"); return false; }
     if (code != 1) { print("xHCI: Address Device failed, code %u\n", code); return false; }
@@ -390,44 +419,118 @@ static bool AddressDevice(XHCI* x, uint32_t slotId, uint32_t port, uint32_t spee
     return true;
 }
 
-// Brings one connected port from "device present" to "addressed device".
-static void EnumeratePort(XHCI* x, uint32_t port, bool forceReset) {
-    uint32_t sc = Rd32(x->op, OP_PORTSC(port));
-    if (!(sc & PORTSC_CCS)) return;
+// Reads the whole configuration descriptor into d->ctrlBuf (9 bytes first for
+// wTotalLength).
+bool XHCI_ReadConfigDescriptor(XHCI* x, XHCIDevice* d, uint16_t* totalOut) {
+    uint8_t* buf = d->ctrlBuf;
+    if (!GetDescriptor(x, d, USB_DESC_CONFIG, 0, sizeof(USBConfigDescriptor), buf)) return false;
+    uint16_t total = ((USBConfigDescriptor*) buf)->wTotalLength;
+    if (total < sizeof(USBConfigDescriptor) || total > MEM_FRAME_SIZE) {
+        print("USB: bad config descriptor length %u\n", total);
+        return false;
+    }
+    if (!GetDescriptor(x, d, USB_DESC_CONFIG, 0, total, buf)) return false;
+    *totalOut = total;
+    return true;
+}
 
-    // USB3 ports come up enabled after link training; USB2 ports need a reset.
-    if ((forceReset || !(sc & PORTSC_PED)) && !XHCI_PortReset(x, port)) {
-        print("xHCI: port %u reset failed\n", port + 1);
-        return;
+// Adds an interrupt IN endpoint to a device. A hub also needs its port count
+// and TT think time in the slot context, so those are taken from d/ttt.
+bool XHCI_AddIntrEndpoint(XHCI* x, XHCIDevice* d, const USBIntrEp* e, uint32_t ttt,
+                     volatile XHCI_TRB** ringOut, uint8_t** bufOut, uint32_t* dciOut) {
+    uint32_t dci = (e->epAddress & 0xFu) * 2 + ((e->epAddress & 0x80) ? 1 : 0);
+    volatile XHCI_TRB* ring = DmaAlloc(1, x->s64);
+    uint8_t* buf = DmaAlloc(1, x->s64);
+    if (!ring || !buf) {
+        if (ring) DmaFree(ring);
+        if (buf)  DmaFree(buf);
+        return false;
+    }
+    ring[RING_TRBS - 1].param   = (uint64_t) ring;
+    ring[RING_TRBS - 1].control = (TRB_LINK << 10) | TRB_TC;
+
+    // Input context: add the slot context (A0) and this endpoint (A<dci>)
+    MEM_Set(d->inCtx, 0, MEM_FRAME_SIZE);
+    volatile uint32_t* icc = XHCI_Ctx(x, d->inCtx, 0);
+    icc[1] = (1u << 0) | (1u << dci);
+
+    // Slot context: copy the controller's current one and raise the context entries
+    volatile uint32_t* inSlot  = XHCI_Ctx(x, d->inCtx, 1);
+    volatile uint32_t* outSlot = XHCI_Ctx(x, d->devCtx, 0);
+    for (uint32_t i = 0; i < x->ctxSize / 4; i++) inSlot[i] = outSlot[i];
+    inSlot[0] = (inSlot[0] & ~(0x1Fu << 27)) | (dci << 27);
+    if (d->isHub) {
+        inSlot[0] |= (1u << 26);                                       // Hub flag
+        inSlot[1] = (inSlot[1] & 0x00FFFFFFu) | (d->hubPorts << 24);   // number of ports
+        inSlot[2] = (inSlot[2] & ~(3u << 16)) | (ttt << 16);           // TT think time
     }
 
-    sc = Rd32(x->op, OP_PORTSC(port));
-    uint32_t speed = (sc >> 10) & 0xF;
-    print("xHCI: port %u enabled, speed id %u\n", port + 1, speed);
+    // Endpoint context: interrupt IN (type 7), CErr 3
+    volatile uint32_t* ep = XHCI_Ctx(x, d->inCtx, dci + 1);
+    ep[0] = EpInterval(d->speed, e->epInterval) << 16;
+    ep[1] = (3u << 1) | (7u << 3) | ((uint32_t) e->epMaxPacket << 16);
+    ep[2] = (uint32_t)(uint64_t) ring | 1;                             // dequeue cycle state = 1
+    ep[3] = (uint32_t)((uint64_t) ring >> 32);
+    ep[4] = e->epMaxPacket | ((uint32_t) e->epMaxPacket << 16);        // avg TRB length | max ESIT
 
-    XHCI_PumpEvents(x);
+    uint32_t code = 0, slot = 0;
+    XHCI_CmdSubmit(x, (uint64_t) d->inCtx, 0, (TRB_CMD_CONF_ENDPOINT << 10) | (d->slotId << 24));
+    if (!XHCI_CmdWait(x, &code, &slot) || code != 1) {
+        print("xHCI: Configure Endpoint failed, code %u\n", code);
+        DmaFree(ring);
+        DmaFree(buf);
+        return false;
+    }
 
+    *ringOut = ring;
+    *bufOut  = buf;
+    *dciOut  = dci;
+    return true;
+}
+
+// Queues one interrupt IN transfer and rings the endpoint's doorbell.
+void XHCI_QueueIntr(XHCI* x, XHCIDevice* d, volatile XHCI_TRB* ring, uint32_t* enq,
+               uint32_t* cycle, uint32_t dci, uint8_t* buf, uint32_t len) {
+    MEM_Set(buf, 0, len);
+    RingPush(ring, enq, cycle, (uint64_t) buf, len, (TRB_NORMAL << 10) | TRB_ISP | TRB_IOC);
+    Barrier();
+    Wr32(x->db, 4 * d->slotId, dci);
+}
+
+// Everything after "the port is enabled": slot, address, identify, class setup.
+void XHCI_BringUpDevice(XHCI* x, uint32_t rootPort, uint32_t speed,
+                   XHCIDevice* parent, uint32_t parentPort) {
     uint32_t slot = EnableSlot(x);
     if (slot == 0) return;
-    if (!AddressDevice(x, slot, port, speed)) {
+    if (!AddressDevice(x, slot, rootPort, speed, parent, parentPort)) {
         if (x->devs[slot]) XHCI_TeardownDevice(x, x->devs[slot]);
-        else               (void) XHCI_DisableSlot(x, slot);
+        else               (void) DisableSlot(x, slot);
         return;
     }
 
     XHCIDevice* dev = x->devs[slot];
-    if (!IdentifyDevice(x, dev)) {
-        XHCI_TeardownDevice(x, x->devs[slot]);
+    if (!IdentifyDevice(x, dev)) { XHCI_TeardownDevice(x, dev); return; }
+
+    if (dev->devClass == USB_CLASS_HUB) {
+        if (!HubSetup(x, dev)) XHCI_TeardownDevice(x, dev);
         return;
     }
-    if (!USB_KeyboardSetup(x, dev)) {
-        if (!dev->noKbd) XHCI_TeardownDevice(x, dev);
+    if (!KeyboardSetup(x, dev)) {
+        if (!dev->noKbd) XHCI_TeardownDevice(x, dev);          // a non-keyboard stays addressed
         return;
     }
-    if (!USB_KeyboardStart(x, dev)) XHCI_TeardownDevice(x, dev);
+    if (!KeyboardStart(x, dev)) XHCI_TeardownDevice(x, dev);
 }
 
-// Maps the controller, resets it, builds the DCBAA, command ring and
+static void RequestReenumerate(XHCI* x, uint32_t rootPort, uint32_t parentSlot, uint32_t parentPort) {
+    if (parentSlot && x->devs[parentSlot]) {
+        x->devs[parentSlot]->hubPending |= 1u << parentPort;   // port is still connected
+    } else {
+        x->portForceReset[rootPort] = true;
+        x->portPending[rootPort]    = true;
+    }
+}
+
 static void ServicePort(XHCI* x, uint32_t port) {
     uint32_t sc = Rd32(x->op, OP_PORTSC(port));
     // Ack only the change bits we saw. A change that arrives later will raise
@@ -438,7 +541,7 @@ static void ServicePort(XHCI* x, uint32_t port) {
     bool force     = x->portForceReset[port];
     x->portForceReset[port] = false;
 
-    XHCIDevice* d = XHCI_DeviceOnPort(x, port);
+    XHCIDevice* d = DeviceOnPort(x, port);
     if (d && (!connected || (sc & PORTSC_CSC))) {
         print("USB: device removed from port %u\n", port + 1);
         XHCI_TeardownDevice(x, d);
@@ -447,11 +550,21 @@ static void ServicePort(XHCI* x, uint32_t port) {
     if (!d && connected) {
         print("USB: device connected on port %u\n", port + 1);
         DelayMs(100);
-        EnumeratePort(x, port, force);
+        uint32_t after = Rd32(x->op, OP_PORTSC(port));
+        if (!(after & PORTSC_CCS)) return;
+        if ((force || !(after & PORTSC_PED)) && !PortReset(x, port)) {
+            print("xHCI: port %u reset failed\n", port + 1);
+            return;
+        }
+        after = Rd32(x->op, OP_PORTSC(port));
+        uint32_t speed = (after >> 10) & 0xF;
+        print("xHCI: port %u enabled, speed id %u\n", port + 1, speed);
+        PumpEvents(x);
+        XHCI_BringUpDevice(x, port, speed, NULL, 0);
     }
 }
 
-void XHCI_ServicePorts(XHCI *x) {
+static void ServicePorts(XHCI* x) {
     for (uint32_t p = 0; p < x->maxPorts; p++) {
         if (!x->portPending[p]) continue;
         x->portPending[p] = false;
@@ -462,38 +575,47 @@ void XHCI_ServicePorts(XHCI *x) {
 static void ServiceDevices(XHCI* x) {
     for (uint32_t s = 1; s <= x->maxSlots; s++) {
         XHCIDevice* d = x->devs[s];
-        if (!d || !d->kbdRecover) continue;
+        if (!d || (!d->kbdRecover && !d->hubRecover)) continue;
+
+        if (d->hubRecover) {
+            uint32_t rp = d->port, ps = d->parentSlot, pp = d->parentPort;
+            print("USB: hub endpoint failed, re-enumerating\n");
+            XHCI_TeardownDevice(x, d);
+            RequestReenumerate(x, rp, ps, pp);
+            continue;
+        }
 
         // Unplugged: the port event tears the device down, nothing to recover.
         if (!(Rd32(x->op, OP_PORTSC(d->port)) & PORTSC_CCS)) { d->kbdRecover = false; continue; }
 
-        if (++d->kbdFailures <= 3 && USB_KeyboardRecover(x, d)) continue;
+        if (++d->kbdFailures <= 3 && KeyboardRecover(x, d)) continue;
 
-        // Endpoint recovery isn't working: kill the slot and re-enumerate with a port reset.
-        uint32_t port = d->port;
-        print("USB: recovery failed, resetting port %u\n", port + 1);
+        // Endpoint recovery isn't working: kill the slot and re-enumerate.
+        uint32_t rp = d->port, ps = d->parentSlot, pp = d->parentPort;
+        print("USB: recovery failed, re-enumerating\n");
         XHCI_TeardownDevice(x, d);
-        x->portForceReset[port] = true;
-        x->portPending[port]    = true;
+        RequestReenumerate(x, rp, ps, pp);
     }
 }
 
 // Drains the event ring. Call regularly until MSI replaces polling.
-void XHCI_Poll(void) {
+void USB_Poll(void) {
     XHCI* x = g_xhci;
-    if (!x || x->serviceing) return;
+    if (!x || x->servicing) return;
 
-    XHCI_PumpEvents(x);
-    USB_KeyboardTick();
+    PumpEvents(x);
+    KeyboardTick();
 
-    x->serviceing = true;
-    XHCI_ServicePorts(x);
+    x->servicing = true;
+    ServicePorts(x);
+    ServiceHubs(x);
     ServiceDevices(x);
-    x->serviceing = false;
+    x->servicing = false;
 }
 
-// event ring, starts it, sends a NOOP command and lists connected ports.
-bool XHCI_Init(PCIDeviceHeader* pci) {
+// Maps the controller, resets it, builds the DCBAA, command ring, event ring,
+// starts it, sends a NOOP command and lists connected ports.
+bool USB_Init(PCIDeviceHeader* pci) {
     uint64_t barSize;
     uint64_t barPhys = PCI_ReadBar(pci, 0, &barSize);
     if (barPhys == 0 || barSize == 0) return false;
@@ -536,14 +658,14 @@ bool XHCI_Init(PCIDeviceHeader* pci) {
     Wr32(x->op, OP_CONFIG, x->maxSlots);
 
     // Device context base address array (+ scratchpad buffers if requested)
-    x->dcbaa = XHCI_DmaAlloc(1, x->s64);
+    x->dcbaa = DmaAlloc(1, x->s64);
     if (!x->dcbaa) return false;
     uint32_t spb = (((hcs2 >> 21) & 0x1F) << 5) | ((hcs2 >> 27) & 0x1F);
     if (spb) {
-        uint64_t* arr = XHCI_DmaAlloc(1, x->s64);
+        uint64_t* arr = DmaAlloc(1, x->s64);
         if (!arr) return false;
         for (uint32_t i = 0; i < spb; i++) {
-            void* page = XHCI_DmaAlloc(1, x->s64);
+            void* page = DmaAlloc(1, x->s64);
             if (!page) return false;
             arr[i] = (uint64_t) page;
         }
@@ -552,7 +674,7 @@ bool XHCI_Init(PCIDeviceHeader* pci) {
     Wr64(x->op, OP_DCBAAP, (uint64_t) x->dcbaa);
 
     // Command ring: 255 TRBs + a link TRB back to the start
-    x->cmdRing = XHCI_DmaAlloc(1, x->s64);
+    x->cmdRing = DmaAlloc(1, x->s64);
     if (!x->cmdRing) return false;
     x->cmdCycle = 1;
     x->cmdRing[RING_TRBS - 1].param   = (uint64_t) x->cmdRing;
@@ -560,8 +682,8 @@ bool XHCI_Init(PCIDeviceHeader* pci) {
     Wr64(x->op, OP_CRCR, (uint64_t) x->cmdRing | 1);
 
     // Event ring: one segment of 256 TRBs
-    x->evRing = XHCI_DmaAlloc(1, x->s64);
-    XHCI_ERSTEntry* erst = XHCI_DmaAlloc(1, x->s64);
+    x->evRing = DmaAlloc(1, x->s64);
+    XHCI_ERSTEntry* erst = DmaAlloc(1, x->s64);
     if (!x->evRing || !erst) return false;
     x->evCycle = 1;
     erst[0].base = (uint64_t) x->evRing;
@@ -575,7 +697,7 @@ bool XHCI_Init(PCIDeviceHeader* pci) {
     if (!WaitReg(x->op, OP_USBSTS, STS_HCH, 0, 100)) return false;
 
     XHCI_CmdSubmit(x, 0, 0, TRB_CMD_NOOP << 10);
-    uint32_t code, slot;
+    uint32_t code = 0, slot = 0;
     if (!XHCI_CmdWait(x, &code, &slot)) { print("xHCI: NOOP timed out\n"); return false; }
     print("xHCI: NOOP completion code %u\n", code);
 
@@ -588,7 +710,7 @@ bool XHCI_Init(PCIDeviceHeader* pci) {
     }
 
     g_xhci = x;
-    XHCI_Poll();
+    USB_Poll();
     print("xHCI: %u slots, %u ports\n", x->maxSlots, x->maxPorts);
     return true;
 }

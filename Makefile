@@ -23,7 +23,7 @@ ASSETS = ./assets/cp850-8x16.psf
 .PHONY: bootloader modules build bundle run
 
 bootloader:
-	$(MAKE) -C bootloader 
+	$(MAKE) -C bootloader
 
 modules: always $(MODULE_OBJS)
 
