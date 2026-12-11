@@ -9,6 +9,7 @@
 #include "src/kernel_init.h"
 #include "src/memory/heap.h"
 #include "src/io/io.h"
+#include "src/io/terminal.h"
 #include "src/cpu/fpu.h"
 #include "src/usb/xhci.h"
 
@@ -55,5 +56,12 @@ void _start(UEFIBootData* uefiBootData) {
 
     print("Kernel Initialized.\n");
 
-    while (true) { USB_Poll(); asm ("hlt"); }
+    APIC_Sleep(2000);
+    TerminalInit();
+
+    while (true) {
+        USB_Poll();
+        TerminalUpdate();
+        asm ("hlt");
+    }
 }

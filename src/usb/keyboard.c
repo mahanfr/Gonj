@@ -2,11 +2,10 @@
 #include "keyboard.h"
 #include "xhci.h"
 #include "../memory.h"
-#include "../userinput/keyboard.h"
+#include "../input/input.h"
 #include <stdint.h>
 
 #define MOD_SHIFT        (0x02 | 0x20)
-#define MOD_OTHER        (0x01 | 0x04 | 0x08 | 0x10 | 0x40 | 0x80)
 #define USAGE_ROLLOVER   0x01
 #define USAGE_CAPSLOCK   0x39
 #define REPEAT_DELAY_MS  500
@@ -44,6 +43,12 @@ static uint64_t Now(void) {
     return APIC_IsEnabled() ? APIC_GetUptimeMs() : PIT_GetUptimeMs();
 }
 
+static KeyEvent Pack(uint8_t mods, char ch, const uint8_t keys[6]) {
+    KeyEvent e = (uint64_t) mods | ((uint64_t)(uint8_t) ch << 8);
+    for (int i = 0; i < 6; i++) e |= (uint64_t) keys[i] << (16 + 8 * i);
+    return e;
+}
+
 // Maps a usage ID to ASCII, or 0 for keys that produce no character.
 // Caps Lock only flips letters; shift flips everything.
 static char Translate(uint8_t usage, bool shift, bool caps) {
@@ -78,22 +83,26 @@ static void Report(const uint8_t r[8]) {
     const uint8_t* keys = r + 2;
     if (keys[0] == USAGE_ROLLOVER) return;
 
+    uint8_t pressedMods = r[0] & (uint8_t) ~g_mods;
     g_mods = r[0];
     bool shift = (g_mods & MOD_SHIFT) != 0;
+
+    if (pressedMods) INPUT_Push(Pack(g_mods, 0 ,keys));
 
     for (int i = 0; i < 6; i++) {
         uint8_t u = keys[i];
         if (u == 0 || InList(g_prevKeys, u)) continue;
 
-        if (u == USAGE_CAPSLOCK) { g_caps = !g_caps; continue; }
-        if (g_mods & MOD_OTHER) continue;
+        char c = 0;
+        if (u == USAGE_CAPSLOCK) g_caps = !g_caps;
+        else                     c = Translate(u, shift, g_caps);
 
-        char c = Translate(u, shift, g_caps);
-        if (c == 0) continue;
+        INPUT_Push(Pack(g_mods, c, keys));
 
-        UI_KB_Input(c);
-        g_repeatUsage = u;
-        g_nextRepeat  = Now() + REPEAT_DELAY_MS;
+        if (c) {
+            g_repeatUsage = u;
+            g_nextRepeat  = Now() + REPEAT_DELAY_MS;
+        }
     }
 
     if (g_repeatUsage && !InList(keys, g_repeatUsage)) g_repeatUsage = 0;
@@ -108,7 +117,7 @@ void KeyboardTick(void) {
     if (now < g_nextRepeat) return;
 
     char c = Translate(g_repeatUsage, (g_mods & MOD_SHIFT) != 0, g_caps);
-    if (c) UI_KB_Input(c);
+    if (c) INPUT_Push(Pack(g_mods, c, g_prevKeys));
     g_nextRepeat = now + REPEAT_RATE_MS;
 }
 

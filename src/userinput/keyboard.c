@@ -1,20 +1,16 @@
 #include "keyboard.h"
 #include "kb_scancode_translation.h"
-#include "keyboard.h"
 #include "../graphics/basic_graphics.h"
+#include "../input/input.h"
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 static bool g_IsLeftShiftPressed;
 static bool g_IsRightShiftPressed;
 
 void UI_KB_Input(char c) {
-    switch (c) {
-        case '\n': BG_NextLine();  break;
-        case '\b': BG_ClearChar(); break;
-        case '\t': BG_PutTab();    break;
-        default:   BG_PutChar(c);  break;
-    }
+    INPUT_Push((KeyEvent)(uint8_t) c << 8);
 }
 
 // Updates the shift state for modifier keys, handles enter/space/backspace
