@@ -4,6 +4,5 @@
 *.exe
 *.iso
 *.img
-bootloader/OVMFbin
 build
 notes

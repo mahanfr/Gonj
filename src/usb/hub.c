@@ -2,7 +2,6 @@
 #include "xhci.h"
 #include "usb.h"
 #include "../graphics/basic_graphics.h"
-#include "../memory.h"
 
 // GET_STATUS on a hub port: 4 bytes, wPortStatus then wPortChange.
 static bool HubGetPortStatus(XHCI* x, XHCIDevice* hub, uint32_t port,
