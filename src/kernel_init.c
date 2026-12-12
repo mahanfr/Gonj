@@ -10,7 +10,7 @@
 #include "cpu/msr.h"
 #include "pci/acpi.h"
 #include "pci/pci.h"
-#include "graphics/basic_graphics.h"
+#include "graphics/terminal.h"
 #include "panic.h"
 #include <stdint.h>
 

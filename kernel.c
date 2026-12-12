@@ -4,7 +4,7 @@
 #include "src/apic/apic.h"
 #include "src/common/uefi_data.h"
 #include "src/cpu/percpu.h"
-#include "src/graphics/basic_graphics.h"
+#include "src/graphics/terminal.h"
 #include "src/gdt/gdt.h"
 #include "src/kernel_init.h"
 #include "src/memory/heap.h"
@@ -19,9 +19,7 @@ extern uint64_t _KernelEnd;
 // Kernel entry point: brings up graphics, GDT/TSS, FPU, paging, heap,
 // interrupts, APIC and ACPI, then unmasks the IRQs and idles forever.
 void _start(UEFIBootData* uefiBootData) {
-    (void) BG_Init(uefiBootData);
-    BG_SetBgColor(0xFF181818);
-    BG_ClearBg();
+    Term_Graphics_Init(uefiBootData);
 
     GDTDescriptor gdtDescriptor;
     gdtDescriptor.limit = sizeof(GDT) - 1;
@@ -57,7 +55,7 @@ void _start(UEFIBootData* uefiBootData) {
     print("Kernel Initialized.\n");
 
     APIC_Sleep(2000);
-    TerminalInit();
+    TerminalShellInit();
 
     while (true) {
         USB_Poll();

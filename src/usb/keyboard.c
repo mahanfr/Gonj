@@ -1,4 +1,4 @@
-#include "../graphics/basic_graphics.h"
+#include "../graphics/terminal.h"
 #include "keyboard.h"
 #include "xhci.h"
 #include "../memory.h"

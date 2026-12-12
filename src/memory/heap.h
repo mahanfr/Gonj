@@ -16,6 +16,7 @@ void MEM_HeapSegHdrCombineBackward(HeapSegHdr* hshdr);
 HeapSegHdr* MEM_HeapSegHdrSplit(HeapSegHdr* hshdr, size_t splitLenght);
 
 void MEM_InitializeHeap(void* heapAddress, size_t pageCount);
+bool MEM_IsInitialized(void);
 void* MEM_Malloc(size_t size);
 void MEM_Free(void* addr);
 void MEM_ExpandHeap(size_t lenght);

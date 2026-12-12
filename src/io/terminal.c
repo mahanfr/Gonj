@@ -1,44 +1,70 @@
 #include "terminal.h"
 #include "../memory/heap.h"
 #include "../memory.h"
-#include "../graphics/basic_graphics.h"
+#include "../graphics/terminal.h"
 #include "../input/input.h"
 
-#define MAX_TERM_BUFFER_SIZE 4098
+typedef struct { } TermColor;
 
-static unsigned char* g_stdInBuffer;
-static unsigned char* g_stdOutBuffer;
+static char* g_stdInBuffer;
+static char* g_stdOutBuffer;
 static uint32_t g_stdInLen;
+static uint32_t g_stdOutLen;
+static bool g_is_shell = false;
+static bool g_parse_term_color = false;
 
-void TerminalInit(void) {
-    g_stdInBuffer = MEM_Malloc(MAX_TERM_BUFFER_SIZE);
-    MEM_Set64(g_stdInBuffer, 0, MAX_TERM_BUFFER_SIZE);
-    g_stdOutBuffer = MEM_Malloc(MAX_TERM_BUFFER_SIZE);
-    MEM_Set64(g_stdOutBuffer, 0, MAX_TERM_BUFFER_SIZE);
-
-    BG_SetBgColor(0xFF181818);
-    BG_ClearBg();
-    BG_ResetCursor();
-
-    INPUT_Flush();
-    INPUT_PushFocus(INPUT_OWNER_TERMINAL);
+char* GetStdOutBuffer(void) {
+    return g_stdOutBuffer + g_stdOutLen;
 }
 
-static void TerminalChar(char c) {
+void TerminalShellInit(void) {
+    if (MEM_IsInitialized()) {
+        g_stdInBuffer = MEM_Malloc(TERM_BUFFER_SIZE);
+        MEM_Set64(g_stdInBuffer, 0, TERM_BUFFER_SIZE);
+        g_stdOutBuffer = MEM_Malloc(TERM_BUFFER_SIZE);
+        MEM_Set64(g_stdOutBuffer, 0, TERM_BUFFER_SIZE);
+    }
+    g_is_shell = true;
+    INPUT_Flush();
+    INPUT_PushFocus(INPUT_OWNER_TERMINAL);
+    Term_SetBgColor(0xFF0A0047);
+    Term_ClearBg();
+    Term_SetColor(0xFF00FFD2);
+    Term_ResetCursor();
+    print("Gonj Kernel Interactive Shell\n");
+    print("$> ");
+}
+
+static void AdvanceBuffer(int buffer, char c) {
+    if (MEM_IsInitialized() && g_is_shell) {
+        if (buffer == STD_IN) {
+            if (g_stdInLen < TERM_BUFFER_SIZE - 1) g_stdInBuffer[g_stdInLen++] = (unsigned char) c;
+        } else if (buffer == STD_OUT) {
+            if (g_stdOutLen < TERM_BUFFER_SIZE - 1) g_stdOutBuffer[g_stdOutLen++] = (unsigned char) c;
+        }
+    }
+}
+
+static void ReduceStdInBuffer() {
+    if (!MEM_IsInitialized()) return;
+    if (g_stdInLen) { g_stdInLen--; Term_ClearChar(); }
+}
+
+void TerminalChar(int buffer, char c) {
     switch (c) {
         case '\n':
-            BG_NextLine();
+            Term_NextLine();
             g_stdInLen = 0;
             break;
         case '\b':
-            if (g_stdInLen) { g_stdInLen--; BG_ClearChar(); }
+            ReduceStdInBuffer();
             break;
         case '\t':
-            BG_PutTab();
+            Term_PutTab();
             break;
         default:
-            if (g_stdInLen < MAX_TERM_BUFFER_SIZE - 1) g_stdInBuffer[g_stdInLen++] = (unsigned char) c;
-            BG_PutChar(c);
+            AdvanceBuffer(buffer, c);
+            Term_PutChar(c);
             break;
     }
 }
@@ -49,6 +75,6 @@ void TerminalUpdate(void) {
         char c = KEY_EVENT_CHAR(e);
         if (c == 0) continue;
         if (KEY_EVENT_MODS(e) & (KEY_MOD_CTRL | KEY_MOD_ALT | KEY_MOD_GUI)) continue;
-        TerminalChar(c);
+        TerminalChar(STD_IN, c);
     }
 }

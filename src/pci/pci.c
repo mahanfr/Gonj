@@ -2,7 +2,7 @@
 #include "acpi.h"
 #include "../ahci/ahci.h"
 #include "../paging/page_table_manager.h"
-#include "../graphics/basic_graphics.h"
+#include "../graphics/terminal.h"
 #include "../usb/xhci.h"
 #include <stdint.h>
 

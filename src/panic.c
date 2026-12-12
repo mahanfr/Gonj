@@ -1,5 +1,5 @@
 #include "panic.h"
-#include "graphics/basic_graphics.h"
+#include "graphics/terminal.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -29,9 +29,9 @@ static void PrintBacktrace(const InterruptFrame* f) {
 // given message.
 void Panic(const char* msg) {
     asm volatile("cli");
-    BG_SetBgColor(0xFF2B1E19);
-    BG_ClearBg();
-    BG_ResetCursor();
+    Term_SetBgColor(0xFF2B1E19);
+    Term_ClearBg();
+    Term_ResetCursor();
     print("---- KERNEL PANIC ----\nError: %s\n", msg);
     for (;;) asm volatile("hlt");
 }
@@ -40,9 +40,9 @@ void Panic(const char* msg) {
 // and backtrace) for a fatal fault, then halts the CPU.
 void PanicFault(const char* msg, const InterruptFrame* f, uint64_t err, uint64_t cr2) {
     asm volatile("cli");
-    BG_SetBgColor(0xFF2B1E19);
-    BG_ClearBg();
-    BG_ResetCursor();
+    Term_SetBgColor(0xFF2B1E19);
+    Term_ClearBg();
+    Term_ResetCursor();
     print("---- KERNEL PANIC ----\n");
     print("Error:  %s\n", msg);
     print("RIP:    %llX   CS: %llX\n", (unsigned long long) f->rip, (unsigned long long) f->cs);

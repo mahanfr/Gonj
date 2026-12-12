@@ -30,6 +30,9 @@ void MEM_InitializeHeap(void *heapAddress, size_t pageCount) {
     g_LastHdr = startSeg;
 }
 
+// Checks if heap memory is initialized
+bool MEM_IsInitialized() { return g_LastHdr != NULL; }
+
 // Marks a block free and merges it with the neighbouring free segments.
 void MEM_Free(void* addr) {
     HeapSegHdr* segment = (HeapSegHdr*) addr - 1;

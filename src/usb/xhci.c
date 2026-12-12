@@ -1,6 +1,6 @@
 #include "xhci.h"
 #include <stdint.h>
-#include "../graphics/basic_graphics.h"
+#include "../graphics/terminal.h"
 #include "../memory.h"
 #include "../memory/heap.h"
 #include "../memory/vmm.h"
