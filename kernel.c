@@ -12,6 +12,10 @@
 #include "src/io/terminal.h"
 #include "src/cpu/fpu.h"
 #include "src/usb/xhci.h"
+#include "src/panic.h"
+#include "src/paging/address_space.h"
+#include "src/cpu/usermode.h"
+#include "src/proc/usertest.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -37,6 +41,9 @@ void _start(UEFIBootData* uefiBootData) {
     (void) MEM_InitializeHeap((void*) 0x0000100000000000, 0x10);
     print("Initialized Heap Memory\n");
 
+    if (!AS_InitKernel()) Panic("AS_InitKernel failed");
+    if (CPU_EnableSMEP()) print("SMEP enabled\n");
+
     (void) InitializeInterrupts();
     print("Initialized Interrupts\n");
 
@@ -53,6 +60,10 @@ void _start(UEFIBootData* uefiBootData) {
     asm("sti");
 
     print("Kernel Initialized.\n");
+
+#ifdef USERTEST
+    UserTest_Run(USERTEST);
+#endif
 
     APIC_Sleep(2000);
     TerminalShellInit();

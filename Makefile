@@ -63,7 +63,7 @@ bundle: base-img build
 	@ echo DONE. CREATED $(TARGET)
 
 run: bundle
-	qemu-system-x86_64 -cpu qemu64 -machine q35 \
+	qemu-system-x86_64 -cpu qemu64,+smep -machine q35 \
     -drive if=pflash,format=raw,unit=0,file=./bootloader/OVMFbin/OVMF_CODE.fd,readonly=on \
     -drive if=pflash,format=raw,unit=1,file=./bootloader/OVMFbin/OVMF_VARS.fd \
     -drive file=$(TARGET) \

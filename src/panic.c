@@ -45,6 +45,7 @@ void PanicFault(const char* msg, const InterruptFrame* f, uint64_t err, uint64_t
     Term_ResetCursor();
     print("---- KERNEL PANIC ----\n");
     print("Error:  %s\n", msg);
+    print("Mode:   %s\n", (f->cs & 3) ? "user" : "kernel");
     print("RIP:    %llX   CS: %llX\n", (unsigned long long) f->rip, (unsigned long long) f->cs);
     print("RFLAGS: %llX   RSP: %llX\n", (unsigned long long) f->rflags, (unsigned long long) f->rsp);
     print("ERR:    %llX\n", (unsigned long long) err);
@@ -53,6 +54,6 @@ void PanicFault(const char* msg, const InterruptFrame* f, uint64_t err, uint64_t
               (err & 1) ? "protection violation" : "page not present",
               (err & 2) ? "write" : "read");
     }
-    PrintBacktrace(f);
+    if (!(f->cs & 3)) PrintBacktrace(f);
     for (;;) asm volatile("hlt");
 }

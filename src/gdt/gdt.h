@@ -42,16 +42,19 @@ typedef struct {
 
 typedef struct {
     GDTEntry null;
-    GDTEntry kernelCode;
-    GDTEntry kernelData;
-    GDTEntry userNull;
-    GDTEntry userCode;
-    GDTEntry userData;
-    TSSDescriptor tss;
+    GDTEntry kernelCode; // 0x08
+    GDTEntry kernelData; // 0x10
+    GDTEntry userData;   // 0x18
+    GDTEntry userCode;   // 0x20
+    TSSDescriptor tss;   // 0x28
 } __attribute__((packed)) GDT
 __attribute__((aligned(0x1000)));
 
-#define GDT_TSS_SELECTOR 0x30
+#define GDT_KERNEL_CS    0x08
+#define GDT_KERNEL_DS    0x10
+#define GDT_USER_DS      (0x18 | 3)
+#define GDT_USER_CS      (0x20 | 3)
+#define GDT_TSS_SELECTOR 0x28
 
 extern GDT G_DefaultGDT;
 extern void LoadGDT(GDTDescriptor* gdtDescriptor);
