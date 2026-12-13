@@ -6,8 +6,9 @@
 #include "../memory/heap.h"
 #include "../memory.h"
 #include "../memory/vmm.h"
+#include "../block/block.h"
+#include "../stb_sprintf.h"
 #include "fis.h"
-#include "../filesystems/fat.h"
 
 #define MAX_AHCI_PORTS 32
 #define HBA_PORT_DEV_PRESENT 0x3
@@ -25,11 +26,13 @@
 #define ATA_DEV_DF  0x20
 
 #define SATA_SIG_ATAPI 0xEB140101
-#define SATA_SIG_ATA 0x00000101
-#define SATA_SIG_SEMB 0xC33C0101
-#define SATA_SIG_PM 0x96690101
+#define SATA_SIG_ATA   0x00000101
+#define SATA_SIG_SEMB  0xC33C0101
+#define SATA_SIG_PM    0x96690101
 
-#define AHCI_PRDT_ENTRIES 8
+#define AHCI_PRDT_ENTRIES   8
+#define AHCI_BOUNCE_PAGES   16
+#define AHCI_BOUNCE_SECTORS ((AHCI_BOUNCE_PAGES * MEM_FRAME_SIZE) / 512)
 #define AHCI_CMD_TABLE_SIZE (sizeof(HBACommandTable) + AHCI_PRDT_ENTRIES * sizeof(HBAPRDTEntry)) // 256
 
 _Static_assert(sizeof(HBACommandTable)    == 128,   "cmd table header must be 128 bytes");
@@ -38,6 +41,9 @@ _Static_assert(sizeof(HBACommandHeader)   == 32,    "cmd header must be 32 bytes
 _Static_assert(sizeof(FIS_REG_H2D)        == 20,    "H2D FIS must be 20 bytes");
 _Static_assert(sizeof(HBAPort)            == 0x80,  "port regs must be 0x80 bytes");
 _Static_assert(offsetof(HBAMemory, ports) == 0x100, "ports start at 0x100");
+
+static uint32_t g_sataCount;
+
 
 // Reads a port's SATA status and signature to classify the attached
 // device.
@@ -73,6 +79,20 @@ static bool AHCI_RecoverPort(AHCI_Port* self) {
     return AHCI_Port_StartCMD(self);
 }
 
+// Reads through the port's identity-mapped bounce buffer, so buf can be heap memory.
+static bool AHCI_BlockRead(BlockDev* dev, uint64_t lba, uint32_t count, void* buf) {
+    AHCI_Port* port = (AHCI_Port*) dev->ctx;
+    uint8_t* out = (uint8_t*) buf;
+    while (count > 0) {
+        uint32_t n = count < AHCI_BOUNCE_SECTORS ? count : AHCI_BOUNCE_SECTORS;
+        if (!AHCI_Port_Read(port, lba, n, port->buffer) &&
+            !AHCI_Port_Read(port, lba, n, port->buffer)) return false;   // one retry
+        MEM_Copy(out, port->buffer, (uint64_t) n * 512);
+        out += (uint64_t) n * 512; lba += n; count -= n;
+    }
+    return true;
+}
+
 // Allocates the driver, enables bus mastering, maps the ABAR, probes the
 // ports and reads each disk's first sector to detect a FAT16 filesystem.
 AHCIDriver* AHCI_AHCIDriver(PCIDeviceHeader *pci) {
@@ -101,21 +121,14 @@ AHCIDriver* AHCI_AHCIDriver(PCIDeviceHeader *pci) {
         AHCI_Port* port = drv->ports[i];
         if (!AHCI_Port_Configure(port, drv->slots, drv->s64)) continue;
 
-        port->buffer = (uint8_t*) PFA_RequestContiguous(1, drv->s64 ? 0 : 0x100000000ULL);
+        port->buffer = (uint8_t*) PFA_RequestContiguous(AHCI_BOUNCE_PAGES, drv->s64 ? 0 : 0x100000000ULL);
         if (!port->buffer) continue;
-        MEM_Set(port->buffer, 0, MEM_FRAME_SIZE);
+        MEM_Set(port->buffer, 0, AHCI_BOUNCE_PAGES * MEM_FRAME_SIZE);
 
-        if (!AHCI_Port_Read(port, 0, 1, port->buffer)) continue;;
-        FAT16* fat16 = FAT_ParseFat16(port->buffer);
-        if (fat16 == 0) continue;
-        uint32_t total_sectors = fat16->bpb.numLogicalSectors;
-        uint32_t fat_size = fat16->bpb.numSectorsPerFat;
-        uint32_t root_dir_sectors =
-            ((fat16->bpb.numRootDirEntries * 32) + (fat16->bpb.numBytesPerSector - 1))
-            / fat16->bpb.numBytesPerSector;
-        uint32_t first_data_sector = fat16->bpb.numReservedSectors + (fat16->bpb.numFileAlocationTables * fat_size) + root_dir_sectors;
-        uint32_t first_root_dir_sector = first_data_sector - root_dir_sectors;
-        if (!AHCI_Port_Read(port, first_root_dir_sector, 1, port->buffer)) continue;
+        char name[BLOCK_NAME_MAX];
+        stbsp_snprintf(name, sizeof(name), "sata%u", g_sataCount++);
+        BlockDev* disk = Block_Add(name, 512, 0, AHCI_BlockRead, port);
+        if (disk) Block_ScanPartitions(disk);
     }
 
     return drv;

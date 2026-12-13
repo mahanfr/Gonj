@@ -3,6 +3,7 @@
 #include "../memory.h"
 #include "../graphics/terminal.h"
 #include "../input/input.h"
+#include "../shell/shell.h"
 
 typedef struct { } TermColor;
 
@@ -32,7 +33,8 @@ void TerminalShellInit(void) {
     Term_SetColor(0xFF00FFD2);
     Term_ResetCursor();
     print("Gonj Kernel Interactive Shell\n");
-    print("$> ");
+    print("type 'help'; disks: 'lsblk', then 'mount <device>'\n");
+    Shell_Prompt();
 }
 
 static void AdvanceBuffer(int buffer, char c) {
@@ -45,7 +47,7 @@ static void AdvanceBuffer(int buffer, char c) {
     }
 }
 
-static void ReduceStdInBuffer() {
+static void ReduceStdInBuffer(void) {
     if (!MEM_IsInitialized()) return;
     if (g_stdInLen) { g_stdInLen--; Term_ClearChar(); }
 }
@@ -69,12 +71,27 @@ void TerminalChar(int buffer, char c) {
     }
 }
 
+// Pops key events; on Enter the typed line is copied out and handed to the shell.
 void TerminalUpdate(void) {
     KeyEvent e;
-    while(INPUT_Pop(INPUT_OWNER_TERMINAL, &e)) {
+    while (INPUT_Pop(INPUT_OWNER_TERMINAL, &e)) {
         char c = KEY_EVENT_CHAR(e);
         if (c == 0) continue;
         if (KEY_EVENT_MODS(e) & (KEY_MOD_CTRL | KEY_MOD_ALT | KEY_MOD_GUI)) continue;
+
+        if (c == '\n') {
+            static char line[SHELL_LINE_MAX];
+            uint32_t len = g_stdInBuffer ? g_stdInLen : 0;
+            if (len > SHELL_LINE_MAX - 1) len = SHELL_LINE_MAX - 1;
+            if (len) MEM_Copy(line, g_stdInBuffer, len);
+            line[len] = 0;
+
+            TerminalChar(STD_IN, '\n');
+            Shell_Run(line);
+            Shell_Prompt();
+            continue;
+        }
         TerminalChar(STD_IN, c);
     }
 }
+
