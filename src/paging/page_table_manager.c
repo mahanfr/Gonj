@@ -70,7 +70,8 @@ bool PTM_MapIn(PageTable* root, void *virt, void *phys, uint32_t flags) {
 
     PageDirEntry pdEntry = pd->entries[ix.PD_i];
     if (PDE_GetFlag(&pdEntry, PT_PRESENT) && PDE_GetFlag(&pdEntry, PT_LARGEPAGES)) {
-        if (user) return false;                   // never hand a large kernel page to ring 3
+        // never hand a large kernel page to ring 3
+        if (user) return false;
         uint64_t base = PDE_GetAddress(&pdEntry) << 12;
         return base + (v & (PTM_LARGE_PAGE_SIZE - 1)) == p;
     }
@@ -86,7 +87,8 @@ bool PTM_MapIn(PageTable* root, void *virt, void *phys, uint32_t flags) {
     PDE_SetFlag(&e, PT_READWRITE, (flags & VMM_WRITE) != 0);
     PDE_SetFlag(&e, PT_NX, (flags & VMM_EXEC) == 0);
     if (flags & VMM_USER)  PDE_SetFlag(&e, PT_USERSUPER, true);
-    if (flags & VMM_OWNED) PDE_SetFlag(&e, PT_ACCESS0, true);     // software bit: "free this frame on destroy"
+    // software bit: "free this frame on destroy"
+    if (flags & VMM_OWNED) PDE_SetFlag(&e, PT_ACCESS0, true);
     if (flags & VMM_NOCACHE) {
         PDE_SetFlag(&e, PT_CACHEDISABLED, true);
         PDE_SetFlag(&e, PT_WRITETHROUGH, true);
@@ -185,4 +187,23 @@ bool PTM_GetPhysicalIn(PageTable* root, void* virt, uint64_t* physOut) {
 
 bool PTM_GetPhysical(void* virt, uint64_t* physOut) {
     return PTM_GetPhysicalIn(g_ptm.PML4, virt, physOut);
+}
+
+bool PTM_GetUserPhysicalIn(PageTable* root, void* virt, bool write, uint64_t* physOut) {
+    uint64_t v = (uint64_t) virt;
+    PageMapIndexer ix = PMI_Create(v);
+    uint64_t index[3] = { ix.PML4_i, ix.PDP_i, ix.PD_i };
+
+    PageTable* t = root;
+    for (int level = 0; level < 3; level++) {
+        PageDirEntry e = t->entries[index[level]];
+        if (!PDE_GetFlag(&e, PT_PRESENT) || !PDE_GetFlag(&e, PT_USERSUPER)) return false;
+        if (level > 0 && PDE_GetFlag(&e, PT_LARGEPAGES)) return false;
+        t = (PageTable*)(PDE_GetAddress(&e) << 12);
+    }
+    PageDirEntry e = t->entries[ix.PT_i];
+    if (!PDE_GetFlag(&e, PT_PRESENT) || !PDE_GetFlag(&e, PT_USERSUPER)) return false;
+    if (write && !PDE_GetFlag(&e, PT_READWRITE)) return false;
+    *physOut = (PDE_GetAddress(&e) << 12) + (v & PAGE_MASK);
+    return true;
 }

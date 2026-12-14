@@ -127,3 +127,17 @@ bool AS_CopyTo(AddressSpace* as, uint64_t virt, const void* src, uint64_t len) {
     }
     return true;
 }
+
+bool AS_CopyFromUser(AddressSpace* as, uint64_t virt, void* dst, uint64_t len) {
+    if (!InUserRange(virt, len)) return false;
+    uint8_t* d = (uint8_t*) dst;
+    while (len) {
+        uint64_t phys;
+        if (!PTM_GetUserPhysicalIn(as->pml4, (void*) virt, false, &phys)) return false;
+        uint64_t n = MEM_FRAME_SIZE - (virt & (MEM_FRAME_SIZE - 1));
+        if (n > len) n = len;
+        MEM_Copy(d, (const void*) phys, n);
+        virt += n; d += n; len -= n;
+    }
+    return true;
+}

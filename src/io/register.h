@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 #include "../apic/apic.h"
-#include "../scheduling/pit.h"
+#include "../interrupts/pit.h"
 
 inline uint32_t Rd32(volatile uint8_t* base, uint32_t off) {
     return *(volatile uint32_t*)(base + off);

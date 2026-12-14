@@ -16,8 +16,8 @@ typedef struct {
     PageTable* PML4;
 } PageTableManager;
 
-void       PTM_Create  (PageTable* PLM4Address);
-PageTable* PTM_GetRoot (void);  
+void       PTM_Create (PageTable* PLM4Address);
+PageTable* PTM_GetRoot(void);
 bool PTM_MapMemory   (void* virtualMemory, void* physicalMemory);
 bool PTM_MapMemoryEx (void* virt, void* phys, bool uncached);
 bool PTM_MapLargePage(void* virt, void* phys);
@@ -25,9 +25,10 @@ bool PTM_Map         (void* virt, void* phys, uint32_t flags);
 bool PTM_UnmapPage   (void* virt, void** physOut);
 bool PTM_GetPhysical (void* virt, uint64_t* physOut);
 
-bool PTM_MapIn          (PageTable* root, void* virt, void* phys, uint32_t flags);
-bool PTM_UnmapPageIn    (PageTable* root, void* virt, void** physOut);
-bool PTM_GetPhysicalIn  (PageTable* root, void* virt, uint64_t* physOut);
-bool PTM_EnsureTopSlot  (PageTable* root, uint64_t slot);
+bool PTM_MapIn            (PageTable* root, void* virt, void* phys, uint32_t flags);
+bool PTM_UnmapPageIn      (PageTable* root, void* virt, void** physOut);
+bool PTM_GetPhysicalIn    (PageTable* root, void* virt, uint64_t* physOut);
+bool PTM_GetUserPhysicalIn(PageTable* root, void* virt, bool write, uint64_t* physOut);
+bool PTM_EnsureTopSlot    (PageTable* root, uint64_t slot);
 #endif
 

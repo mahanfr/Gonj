@@ -4,7 +4,7 @@
 #include "../panic.h"
 #include "../io/io.h"
 #include "../userinput/keyboard.h"
-#include "../scheduling/pit.h"
+#include "pit.h"
 #include "../apic/apic.h"
 #include "../cpu/percpu.h"
 

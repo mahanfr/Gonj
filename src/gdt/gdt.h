@@ -52,12 +52,14 @@ __attribute__((aligned(0x1000)));
 
 #define GDT_KERNEL_CS    0x08
 #define GDT_KERNEL_DS    0x10
+#define GDT_TSS_SELECTOR 0x28
 #define GDT_USER_DS      (0x18 | 3)
 #define GDT_USER_CS      (0x20 | 3)
-#define GDT_TSS_SELECTOR 0x28
 
 extern GDT G_DefaultGDT;
 extern void LoadGDT(GDTDescriptor* gdtDescriptor);
 void GDT_InitTSS(void);
+// Stack the CPU switches to on a ring 3 -> ring 0 interrupt (per running thread).
+void GDT_SetKernelStack(uint64_t top);
 
 #endif // !GDT_HEADER

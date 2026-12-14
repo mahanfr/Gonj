@@ -40,7 +40,8 @@ void GDT_InitTSS(void) {
     d->limit_low        = (uint16_t)(limit & 0xFFFF);
     d->base_low         = (uint16_t)(base & 0xFFFF);
     d->base_mid         = (uint8_t)((base >> 16) & 0xFF);
-    d->access           = 0x89;                  // present, type 9 = available 64-bit TSS
+    // present, type 9 = available 64-bit TSS
+    d->access           = 0x89;
     d->limit_high_flags = (uint8_t)((limit >> 16) & 0x0F);
     d->base_high        = (uint8_t)((base >> 24) & 0xFF);
     d->base_upper       = (uint32_t)(base >> 32);
@@ -48,4 +49,8 @@ void GDT_InitTSS(void) {
 
     uint16_t sel = GDT_TSS_SELECTOR;
     asm volatile("ltr %0" : : "r"(sel) : "memory");
+}
+
+void GDT_SetKernelStack(uint64_t top) {
+    g_tss.rsp0 = top;
 }

@@ -13,6 +13,7 @@
 #include "graphics/terminal.h"
 #include "panic.h"
 #include <stdint.h>
+#include "interrupts/isr.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -102,6 +103,8 @@ void InitializeInterrupts(void) {
 
     INTH_SetIST(8 , 1);
     INTH_SetIST(14, 2);
+
+    ISR_Install();
 
     IDTR idtr = IDT_GetInterruptTable();
     asm volatile("lidt %0" :: "m" (idtr));

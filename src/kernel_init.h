@@ -5,7 +5,7 @@
 #include "interrupts/idt.h"
 #include "interrupts/interrupts.h"
 #include "interrupts/interrupt_handler.h"
-#include "scheduling/pit.h"
+#include "interrupts/pit.h"
 
 void InitializeVirtMemory(UEFIBootData* uefiBootData);
 

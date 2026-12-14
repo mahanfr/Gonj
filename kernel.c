@@ -11,11 +11,15 @@
 #include "src/io/io.h"
 #include "src/io/terminal.h"
 #include "src/cpu/fpu.h"
+#include "src/sched/sched.h"
+#include "src/sched/syscall.h"
 #include "src/usb/xhci.h"
 #include "src/panic.h"
 #include "src/paging/address_space.h"
 #include "src/cpu/usermode.h"
-#include "src/proc/usertest.h"
+#ifdef DEMO
+#include "src/proc/demo.h"
+#endif
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -48,6 +52,8 @@ void _start(UEFIBootData* uefiBootData) {
     print("Initialized Interrupts\n");
 
     if (CPU_InitBSP() != NULL) print("Initialized per-CPU data (GS)\n");
+    (void) Syscall_Init();
+    (void) Sched_Init();
 
     if (APIC_Init(uefiBootData->rsdp)) print("Initialize APIC\n");
     else print("APIC init failed, staying on the PIC\n");
@@ -61,16 +67,17 @@ void _start(UEFIBootData* uefiBootData) {
 
     print("Kernel Initialized.\n");
 
-#ifdef USERTEST
-    UserTest_Run(USERTEST);
-#endif
-
     APIC_Sleep(2000);
     TerminalShellInit();
+#ifdef DEMO
+    Demo_Start();
+#endif
 
     while (true) {
         USB_Poll();
         TerminalUpdate();
+        Sched_Reap();
+        Sched_Yield();
         asm ("hlt");
     }
 }

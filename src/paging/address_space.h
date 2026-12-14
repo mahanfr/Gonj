@@ -39,5 +39,7 @@ bool AS_Map(AddressSpace* as, uint64_t virt, uint64_t phys, uint32_t flags);
 bool AS_AllocPages(AddressSpace* as, uint64_t virt, uint64_t pages, uint32_t flags);
 // Kernel writes into an address space that need not be the active one.
 bool AS_CopyTo(AddressSpace* as, uint64_t virt, const void* src, uint64_t len);
+// Copies out of user memory after checking that ring 3 may read every page involved.
+bool AS_CopyFromUser(AddressSpace* as, uint64_t virt, void* dst, uint64_t len);
 
 #endif // !PAGING_ADDRESS_SPACE_HEADER

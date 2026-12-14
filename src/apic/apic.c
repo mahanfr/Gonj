@@ -7,7 +7,7 @@
 #include "../io/io.h"
 #include "../memory/vmm.h"
 #include "../pci/madt.h"
-#include "../scheduling/pit.h"
+#include "../interrupts/pit.h"
 
 #define LAPIC_ID          0x020
 #define LAPIC_TPR         0x080
