@@ -1,6 +1,5 @@
 #include "page_frame_allocator.h"
 #include "../memory.h"
-#include "../common/uefi_memory.h"
 #include "../utils/bitmap.h"
 #include <stddef.h>
 #include <stdint.h>

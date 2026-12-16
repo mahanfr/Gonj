@@ -14,6 +14,7 @@
 #include "panic.h"
 #include <stdint.h>
 #include "interrupts/isr.h"
+#include "boot/bundle.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -100,9 +101,6 @@ void InitializeInterrupts(void) {
 
     INTH_SetInterruptHandler(APIC_VECTOR_TIMER,    (uint64_t) INT_ApicTimerHandler);
     INTH_SetInterruptHandler(APIC_VECTOR_SPURIOUS, (uint64_t) INT_ApicSpuriousHandler);
-
-    INTH_SetIST(8 , 1);
-    INTH_SetIST(14, 2);
 
     ISR_Install();
 

@@ -1,7 +1,8 @@
 #ifndef GRAPHICS_TERMINAL_HEADER
 #define GRAPHICS_TERMINAL_HEADER
 
-#include "../common/uefi_data.h"
+#include "../boot/uefi_data.h"
+#include "../boot/graphics.h"
 
 void Term_Graphics_Init(UEFIBootData* uefiData);
 void Term_ClearBg(void);

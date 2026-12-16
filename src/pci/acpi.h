@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "../common/rsdp.h"
+#include "../boot/rsdp.h"
 
 typedef struct {
     unsigned char signature[4];

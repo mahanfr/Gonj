@@ -1,7 +1,7 @@
 #ifndef IO_TERMINAL_HEADER
 #define IO_TERMINAL_HEADER
 
-#include "../common/uefi_data.h"
+#include "../boot/uefi_data.h"
 
 #define TERM_BUFFER_SIZE 4098
 #define STD_OUT 0

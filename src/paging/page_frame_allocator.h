@@ -2,7 +2,7 @@
 #define PAGE_FRAME_ALLOCATOR_HEADER
 
 #include <stdbool.h>
-#include "../common/uefi_memory.h"
+#include "../boot/uefi_memory.h"
 #include <stdint.h>
 #include <stddef.h>
 

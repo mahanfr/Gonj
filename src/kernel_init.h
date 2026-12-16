@@ -1,7 +1,7 @@
 #ifndef KERNEL_INIT_HEADER
 #define KERNEL_INIT_HEADER
-#include "common/uefi_data.h"
-#include "common/uefi_memory.h"
+#include "boot/uefi_data.h"
+#include "boot/uefi_memory.h"
 #include "interrupts/idt.h"
 #include "interrupts/interrupts.h"
 #include "interrupts/interrupt_handler.h"
@@ -12,5 +12,7 @@ void InitializeVirtMemory(UEFIBootData* uefiBootData);
 void InitializeInterrupts(void);
 
 void InitializeACPI(UEFIBootData* uefiBootData);
+
+void InitializeBundle(UEFIBootData* uefiBootData);
 
 #endif // !KERNEL_INIT_HEADER

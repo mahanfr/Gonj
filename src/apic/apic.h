@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "../common/rsdp.h"
+#include "../boot/rsdp.h"
 
 #define APIC_VECTOR_TIMER    0x40
 #define APIC_VECTOR_SPURIOUS 0xFF

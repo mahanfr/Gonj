@@ -2,12 +2,16 @@
 #include <stddef.h>
 #include "../cpu/percpu.h"
 #include "../gdt/gdt.h"
-#include "../graphics/terminal.h"
+#include "../interrupts/isr.h"
+#include "../klog.h"
+#include "../panic.h"
 #include "../memory.h"
 #include "../memory/heap.h"
 #include "../paging/address_space.h"
 #include "../paging/page_frame_allocator.h"
 #include "../paging/page_table_manager.h"
+#include "../proc/elf.h"
+#include "../proc/uservm.h"
 #include "../utils/str.h"
 
 // Non-preemptible kernel: threads switch only (a) from the timer interrupt when it hit user
@@ -43,9 +47,12 @@ static void RestoreFlags(uint64_t flags) {
 }
 
 Thread*  Thread_Current(void) { return g_current; }
+uint64_t Sched_Uptime(void)   { return g_ms; }
 Process* Proc_Current(void)   { return g_current ? g_current->proc : NULL; }
 
 void Sched_Init(void) {
+    if (!ISR_IsInstalled())
+        Panic("Sched_Init: IDT still routes the timer/exceptions to the old handlers - call ISR_Install() AFTER every INTH_SetInterruptHandler call");
     Thread* boot = MEM_Malloc(sizeof(Thread));
     if (!boot) return;
     MEM_Set(boot, 0, sizeof(Thread));
@@ -77,10 +84,8 @@ static void SwitchTo(Thread* next) {
     if (AS_Current() != as) AS_Switch(as);
 
     PerCpu* cpu = CPU_Current();
-    // used by SyscallEntry
     cpu->kernelStack   = next->kstackTop;
     cpu->currentThread = next;
-    // TSS.rsp0 for interrupts from ring 3
     if (next->kstackTop) GDT_SetKernelStack(next->kstackTop);
 
     Context_Switch(&prev->ksp, next->ksp);
@@ -89,7 +94,6 @@ static void SwitchTo(Thread* next) {
 // Interrupts must be off. Returns when the calling thread runs again.
 static void Schedule(void) {
     Thread* next;
-    // wait for a tick to wake someone
     while ((next = PickNext()) == NULL) {
         asm volatile("sti; hlt; cli" : : : "memory");
     }
@@ -130,7 +134,6 @@ void Sched_Sleep(uint64_t ms) {
 void Thread_Exit(void) {
     SaveFlagsAndCli();
     g_current->state = T_DEAD;
-    // a dead thread is never READY again
     Schedule();
     for (;;) asm volatile("hlt");
 }
@@ -179,9 +182,7 @@ Thread* Thread_CreateKernel(const char* name, void (*fn)(void*), void* arg) {
     // (16-byte aligned) which is what KernelThreadStart's `call` needs.
     uint64_t* sp = (uint64_t*)(t->kstackTop - 7 * 8);
     for (int i = 0; i < 7; i++) sp[i] = 0;
-    // r12
     sp[3] = (uint64_t) arg;
-    // rbx
     sp[4] = (uint64_t) fn;
     sp[6] = (uint64_t) KernelThreadStart;
     t->ksp = (uint64_t) sp;
@@ -192,7 +193,7 @@ Thread* Thread_CreateKernel(const char* name, void (*fn)(void*), void* arg) {
 
 // The new thread's kernel stack is prepared so that the first Context_Switch "returns" into
 // IntExit with a TrapFrame on top: pop registers, swapgs, iretq into ring 3.
-static Thread* Thread_CreateUser(Process* p, uint64_t entry, uint64_t userStackTop) {
+static Thread* Thread_CreateUser(Process* p, uint64_t entry, uint64_t userStackTop, uint64_t arg) {
     Thread* t = NewThread(p->name, p);
     if (!t) return NULL;
 
@@ -210,6 +211,7 @@ static Thread* Thread_CreateUser(Process* p, uint64_t entry, uint64_t userStackT
     tf->rflags = 0x202;
     tf->rsp    = userStackTop;
     tf->ss     = GDT_USER_DS;
+    tf->rdi    = arg;
 
     uint64_t* sp = (uint64_t*)((uint64_t) tf - 7 * 8);
     for (int i = 0; i < 6; i++) sp[i] = 0;
@@ -225,21 +227,48 @@ static void DestroyProcess(Process* p) {
     MEM_Free(p);
 }
 
-Process* Proc_SpawnFlat(const char* name, const void* image, uint64_t len) {
+static Process* NewProcess(const char* name) {
     Process* p = MEM_Malloc(sizeof(Process));
     if (!p) return NULL;
     MEM_Set(p, 0, sizeof(Process));
     p->pid = g_nextPid++;
     Str_Copy(p->name, name, sizeof(p->name));
+    p->mmapNext = UVM_MMAP_BASE;
     p->as = AS_Create();
     if (!p->as) { MEM_Free(p); return NULL; }
+    return p;
+}
+
+Process* Proc_SpawnFlat(const char* name, const void* image, uint64_t len) {
+    Process* p = NewProcess(name);
+    if (!p) return NULL;
 
     uint64_t pages = (len + MEM_FRAME_SIZE - 1) / MEM_FRAME_SIZE;
     if (pages == 0 || pages > 256 ||
         !AS_AllocPages(p->as, AS_USER_BASE, pages, VMM_EXEC) ||
         !AS_CopyTo(p->as, AS_USER_BASE, image, len) ||
         !AS_AllocPages(p->as, USER_STACK_BASE, USER_STACK_PAGES, VMM_WRITE) ||
-        !Thread_CreateUser(p, AS_USER_BASE, USER_STACK_BASE + USER_STACK_PAGES * MEM_FRAME_SIZE)) {
+        !Thread_CreateUser(p, AS_USER_BASE, USER_STACK_BASE + USER_STACK_PAGES * MEM_FRAME_SIZE, 0)) {
+        DestroyProcess(p);
+        return NULL;
+    }
+    return p;
+}
+
+Process* Proc_SpawnElf(const char* name, const void* image, uint64_t size, uint64_t arg) {
+    Process* p = NewProcess(name);
+    if (!p) { Klog("spawn %s: out of memory", name); return NULL; }
+
+    uint64_t entry;
+    const char* err = ELF_Load(p->as, image, size, &entry);
+    if (err) {
+        Klog("spawn %s: %s", name, err);
+        DestroyProcess(p);
+        return NULL;
+    }
+    if (!AS_AllocPages(p->as, UVM_STACK_TOP - UVM_STACK_PAGES * MEM_FRAME_SIZE, UVM_STACK_PAGES, VMM_WRITE) ||
+        !Thread_CreateUser(p, entry, UVM_STACK_TOP, arg)) {
+        Klog("spawn %s: cannot create stack/thread", name);
         DestroyProcess(p);
         return NULL;
     }
@@ -257,7 +286,7 @@ void Sched_Reap(void) {
         Process* p = t->proc;
         FreeThread(t);
         if (p && --p->threads == 0) {
-            print("[kernel] process %u (%s) exited\n", p->pid, p->name);
+            Klog("process %u (%s) exited", p->pid, p->name);
             DestroyProcess(p);
         }
     }

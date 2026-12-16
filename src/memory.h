@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include "common/uefi_memory.h"
+#include "boot/uefi_memory.h"
 
 #define MEM_FRAME_SIZE 0x1000
 

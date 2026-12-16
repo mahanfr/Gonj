@@ -20,10 +20,13 @@ MKFS = /sbin/mkfs.vfat
 TARGET = $(BUILD_DIR)/gonj.img
 ASSETS = ./assets/cp850-8x16.psf
 
-.PHONY: bootloader modules build bundle run
+.PHONY: bootloader hive modules build bundle run
 
 bootloader:
 	$(MAKE) -C bootloader
+
+hive:
+	$(MAKE) -C hive
 
 modules: always $(MODULE_OBJS)
 
@@ -52,7 +55,7 @@ ifeq (,$(wildcard $(TARGET)))
 	dd if=/dev/zero of=$(TARGET) bs=512 count=93750
 endif
 
-bundle: base-img build
+bundle: base-img build hive
 	$(MKFS) $(TARGET)
 	mmd -i $(TARGET) ::/EFI
 	mmd -i $(TARGET) ::/EFI/BOOT
@@ -60,6 +63,7 @@ bundle: base-img build
 	mcopy -i $(TARGET) ./bootloader/startup.nsh ::
 	mcopy -i $(TARGET) $(BUILD_DIR)/gonj.elf ::
 	mcopy -i $(TARGET) $(ASSETS) ::
+	mcopy -i $(TARGET) hive/build/bundle.bin ::
 	@ echo DONE. CREATED $(TARGET)
 
 run: bundle

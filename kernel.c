@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "src/apic/apic.h"
-#include "src/common/uefi_data.h"
+#include "src/boot/uefi_data.h"
 #include "src/cpu/percpu.h"
 #include "src/graphics/terminal.h"
 #include "src/gdt/gdt.h"
@@ -17,9 +17,7 @@
 #include "src/panic.h"
 #include "src/paging/address_space.h"
 #include "src/cpu/usermode.h"
-#ifdef DEMO
-#include "src/proc/demo.h"
-#endif
+#include "src/boot/bundle.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -69,9 +67,14 @@ void _start(UEFIBootData* uefiBootData) {
 
     APIC_Sleep(2000);
     TerminalShellInit();
-#ifdef DEMO
-    Demo_Start();
-#endif
+
+    if (uefiBootData->bundleBase && Bundle_Init(uefiBootData->bundleBase, uefiBootData->bundleSize)) {
+        const BundleEntry* init = Bundle_Find("init");
+        if (init) Proc_SpawnElf(init->name, init->data, init->size, 0);
+        else      print("no init in the boot bundle");
+    } else {
+        print("no valid boot bundle");
+    }
 
     while (true) {
         USB_Poll();

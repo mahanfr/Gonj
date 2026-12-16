@@ -1,6 +1,4 @@
 #include "terminal.h"
-#include "../common/graphics.h"
-#include "../common/uefi_data.h"
 #include <stdint.h>
 #define STB_SPRINTF_IMPLEMENTATION
 #include "../stb_sprintf.h"

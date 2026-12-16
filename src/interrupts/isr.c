@@ -1,13 +1,14 @@
 #include "isr.h"
 #include <stddef.h>
 #include <stdint.h>
+#include "idt.h"
 #include "interrupt_handler.h"
 #include "interrupts.h"
-#include "pit.h"
 #include "../apic/apic.h"
-#include "../graphics/terminal.h"
+#include "../klog.h"
 #include "../io/io.h"
 #include "../panic.h"
+#include "../interrupts/pit.h"
 #include "../sched/sched.h"
 #include "../sched/syscall.h"
 #include "../userinput/keyboard.h"
@@ -45,6 +46,16 @@ void ISR_Install(void) {
     INTH_SetIST(14, 0);
 }
 
+bool ISR_IsInstalled(void) {
+    IDTR idtr = IDT_GetInterruptTable();
+    IDTDescEntry* table = (IDTDescEntry*) idtr.offset;
+    for (int v = 0; v < 32; v++)
+        if (IDT_GetOffset(&table[v]) != IsrStubTable[v]) return false;
+    return IDT_GetOffset(&table[APIC_VECTOR_TIMER]) == IsrStubIrqTable[2] &&
+           IDT_GetOffset(&table[0x20]) == IsrStubIrqTable[0] &&
+           IDT_GetOffset(&table[0x21]) == IsrStubIrqTable[1];
+}
+
 static inline void IrqEoi(void) {
     if (APIC_IsEnabled()) APIC_EndOfInterrupt();
     else                  INT_PIC_EndMaster();
@@ -57,7 +68,7 @@ static void Exception(TrapFrame* tf) {
     if (tf->cs & 3) {
         // A user program misbehaved: kill that thread, the kernel keeps running.
         Process* p = Proc_Current();
-        print("[kernel] %s:%u killed: %s at rip=%llX err=%llX cr2=%llX\n",
+        Klog("%s:%u killed: %s at rip=%llX err=%llX cr2=%llX",
               p ? p->name : "?", p ? p->pid : 0u, kExceptionNames[tf->vector],
               (unsigned long long) tf->rip, (unsigned long long) tf->error,
               (unsigned long long) cr2);

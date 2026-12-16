@@ -1,7 +1,6 @@
 #include "memory.h"
 #include <stdint.h>
 #include <stdbool.h>
-#include "common/uefi_memory.h"
 
 // Returns whether an EFI memory type counts as usable RAM.
 static bool IsRamType(uint32_t type) {

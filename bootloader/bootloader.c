@@ -3,9 +3,9 @@
 #include "gnu-efi/inc/efidef.h"
 #include "gnu-efi/inc/efilib.h"
 #include <elf.h>
-#include "../src/common/graphics.h"
-#include "../src/common/fonts.h"
-#include "../src/common/uefi_data.h"
+#include "../src/boot/graphics.h"
+#include "../src/boot/fonts.h"
+#include "../src/boot/uefi_data.h"
 #include "gnu-efi/inc/x86_64/efibind.h"
 
 #ifndef LOG
@@ -201,6 +201,24 @@ static void* FindRSDP(EFI_SYSTEM_TABLE* st) {
     return fallback;
 }
 
+static void* LoadWholeFile(CHAR16* Path, EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE* SystemTable, UINT64* SizeOut) {
+    *SizeOut = 0;
+    EFI_FILE* file = LoadFile(NULL, Path, ImageHandle, SystemTable);
+    if (file == NULL) return NULL;
+    EFI_FILE_INFO* info = LibFileInfo(file);
+    if (info == NULL) return NULL;
+    UINTN size = (UINTN) info->FileSize;
+    FreePool(info);
+
+    void* buffer = NULL;
+    EFI_STATUS Status = uefi_call_wrapper(BS->AllocatePool, 3, EfiLoaderData, size, &buffer);
+    if (EFI_ERROR(Status)) { TRACE(Status); return NULL; }
+    Status = uefi_call_wrapper(file->Read, 3, file, &size, buffer);
+    if (EFI_ERROR(Status)) { TRACE(Status); return NULL; }
+    *SizeOut = size;
+    return buffer;
+}
+
 // UEFI entry point: loads the kernel ELF at its physical addresses,
 // sets up the framebuffer, font and boot data, then exits boot services
 // and jumps to the kernel entry point.
@@ -217,7 +235,7 @@ EFI_STATUS efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE* SystemTable) {
     }
     Print(L"Kernel File Loaded Successfuly\n\r");
 
-    Elf64_Ehdr header;                                   // plain local, no allocation needed
+    Elf64_Ehdr header;
     UINTN size = sizeof(header);
     Status = uefi_call_wrapper(kernel->Read, 3, kernel, &size, &header);
     if (EFI_ERROR(Status) || size != sizeof(header)) {
@@ -229,7 +247,10 @@ EFI_STATUS efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE* SystemTable) {
         return EFI_LOAD_ERROR;
     }
     Print(L"kernel header successfully verified\n\r");
-
+    // ---------------------------------------------------------------- load Bundle program
+    UINT64 bundleSize = 0;
+    void* bundle = LoadWholeFile(L"bundle.bin", ImageHandle, SystemTable, &bundleSize);
+    if (bundle == NULL) Print(L"Warning: bundle.bin not found, no user programs\n\r");
     // ---------------------------------------------------------------- load program segments
     Elf64_Phdr* phdrs = ReadElfProgramHeader(kernel, &header);
     if (phdrs == NULL) {
@@ -319,7 +340,9 @@ EFI_STATUS efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE* SystemTable) {
     uefiBootData->mMapSize     = noEntries * descriptorSize;
     uefiBootData->mMapDescSize = descriptorSize;
     uefiBootData->mMapEntries  = noEntries;
+    uefiBootData->bundleBase   = (void*) bundle;
+    uefiBootData->bundleSize   = bundleSize;
 
     KernelStart(uefiBootData);
-    return EFI_SUCCESS;                                  // not reached
+    return EFI_SUCCESS;
 }
