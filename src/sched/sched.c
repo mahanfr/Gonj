@@ -13,6 +13,7 @@
 #include "../proc/elf.h"
 #include "../proc/uservm.h"
 #include "../utils/str.h"
+#include "../ipc/ipc.h"
 
 // Non-preemptible kernel: threads switch only (a) from the timer interrupt when it hit user
 // mode, or (b) at explicit Sched_Yield/Sleep/Exit points. All scheduler state is touched
@@ -131,6 +132,43 @@ void Sched_Sleep(uint64_t ms) {
     RestoreFlags(f);
 }
 
+void Sched_Block(void) {
+    g_current->state = T_BLOCKED;
+    Schedule();
+}
+
+void Sched_Wake(Thread* t) {
+    if (t->state == T_BLOCKED) t->state = T_READY;
+}
+
+Thread* Sched_FindThread(uint32_t tid) {
+    for (uint32_t i = 0; i < MAX_THREADS; i++)
+        if (g_threads[i] && g_threads[i]->id == tid && g_threads[i]->state != T_DEAD) return g_threads[i];
+    return NULL;
+}
+
+Process* Sched_FindProcess(uint32_t pid) {
+    for (uint32_t i = 0; i < MAX_THREADS; i++) {
+        Thread* t = g_threads[i];
+        if (t && t->proc && t->proc->pid == pid && t->state != T_DEAD) return t->proc;
+    }
+    return NULL;
+}
+
+// Safe because a thread that isn't running holds no kernel resources except what
+// Ipc_ThreadAbort releases. Keep that true when you add new blocking syscalls.
+bool Sched_KillProcess(uint32_t pid) {
+    bool found = false;
+    for (uint32_t i = 0; i < MAX_THREADS; i++) {
+        Thread* t = g_threads[i];
+        if (!t || !t->proc || t->proc->pid != pid || t->state == T_DEAD) continue;
+        Ipc_ThreadAbort(t);
+        t->state = T_DEAD;
+        found = true;
+    }
+    return found;
+}
+
 void Thread_Exit(void) {
     SaveFlagsAndCli();
     g_current->state = T_DEAD;
@@ -246,7 +284,7 @@ Process* Proc_SpawnFlat(const char* name, const void* image, uint64_t len) {
     uint64_t pages = (len + MEM_FRAME_SIZE - 1) / MEM_FRAME_SIZE;
     if (pages == 0 || pages > 256 ||
         !AS_AllocPages(p->as, AS_USER_BASE, pages, VMM_EXEC) ||
-        !AS_CopyTo(p->as, AS_USER_BASE, image, len) ||
+        !AS_CopyToUser(p->as, AS_USER_BASE, image, len) ||
         !AS_AllocPages(p->as, USER_STACK_BASE, USER_STACK_PAGES, VMM_WRITE) ||
         !Thread_CreateUser(p, AS_USER_BASE, USER_STACK_BASE + USER_STACK_PAGES * MEM_FRAME_SIZE, 0)) {
         DestroyProcess(p);
@@ -287,6 +325,7 @@ void Sched_Reap(void) {
         FreeThread(t);
         if (p && --p->threads == 0) {
             Klog("process %u (%s) exited", p->pid, p->name);
+            Ipc_ProcessCleanup(p);
             DestroyProcess(p);
         }
     }

@@ -1,17 +1,39 @@
 #include "gonj.h"
+#include "gonj_ipc.h"
+#include <stdint.h>
+
+#define SPAWNER 0
 
 // First process. Starts the other bundle programs and reports what happened.
 int gonj_main(uint64_t arg) {
-    gonj_logf("init: started, pid %llu, arg %llu", (unsigned long long) gonj_pid(), (unsigned long long) arg);
+    (void) arg;
+    int ep = (int) gonj_ep_create();
+    int events = (int) gonj_ep_create();
+    uint32_t server = (uint32_t) gonj_dup(ep, R_RECV);
 
-    int64_t hello = gonj_spawn("hello", 7);
-    int64_t mem   = gonj_spawn("memtest", 0);
-    int64_t crash = gonj_spawn("crash", 0);
-    int64_t none  = gonj_spawn("no-such-program", 0);
-    gonj_logf("init: spawned hello=%lld memtest=%lld crash=%lld", (long long) hello, (long long) mem, (long long) crash);
-    gonj_logf("init: spawn(no-such-program) = %lld", (long long) none);
+    int echo = (int) gonj_spawn_caps(SPAWNER, "echo", 0, &server, 1);
+    gonj_close((int) server);
+    if (echo < 0) {
+        gonj_log("init: cannot start echo"); return 1;
+    }
+    gonj_watch(echo, events, 1);
 
-    gonj_sleep(1500);
-    gonj_log("init: done");
+    int client = (int) gonj_dup(ep, R_SEND);
+    gonj_close(ep);
+
+    for (uint64_t i = 0; i < 3; i++) {
+        gonj_msg m = {.label = 1, .data = {i}, .handle = HANDLE_NONE};
+        int64_t r = gonj_call(client, &m);
+        gonj_logf("init: call %llu -> %lld, answer %llu", (unsigned long long) i,
+                  (long long) r, (unsigned long long) m.data[0]);
+    }
+
+    gonj_kill(echo);
+    gonj_msg ev;
+    gonj_recv(events, &ev);
+    gonj_logf("init: echo died, bits %llu", (unsigned long long) ev.data[0]);
+
+    gonj_msg m = { .label = 1, .handle = HANDLE_NONE };
+    gonj_logf("init: call after death -> %lld (expect -3)", (long long) gonj_call(client, &m));
     return 0;
 }

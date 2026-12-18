@@ -12,7 +12,6 @@
 #define SYS_GETPID 5
 #define SYS_UPTIME 6
 #define SYS_MAP    7
-#define SYS_SPAWN  8
 
 // ABI: number in RAX, args in RDI RSI RDX R10 R8 R9, result in RAX. SYSCALL clobbers RCX and R11.
 static inline uint64_t gonj_syscall3(uint64_t n, uint64_t a, uint64_t b, uint64_t c) {
@@ -30,8 +29,6 @@ void     gonj_yield(void);
 void     gonj_sleep(uint64_t ms);
 // fresh zeroed read/write pages, NULL on failure
 void*    gonj_map(uint64_t size);
-// starts bundle program `name`, returns its pid or -1
-int64_t  gonj_spawn(const char* name, uint64_t arg);
 
 // ---- logging (one line per call, goes to the kernel log / serial port)
 void gonj_log(const char* s);

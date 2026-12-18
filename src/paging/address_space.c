@@ -121,7 +121,20 @@ bool AS_CopyTo(AddressSpace* as, uint64_t virt, const void* src, uint64_t len) {
         if (!PTM_GetPhysicalIn(as->pml4, (void*) virt, &phys)) return false;
         uint64_t n = MEM_FRAME_SIZE - (virt & (MEM_FRAME_SIZE - 1));
         if (n > len) n = len;
-        // RAM is identity mapped in the kernel
+        MEM_Copy((void*) phys, s, n);
+        virt += n; s += n; len -= n;
+    }
+    return true;
+}
+
+bool AS_CopyToUser(AddressSpace* as, uint64_t virt, const void* src, uint64_t len) {
+    if (!InUserRange(virt, len)) return false;
+    const uint8_t* s = (const uint8_t*) src;
+    while (len) {
+        uint64_t phys;
+        if (!PTM_GetUserPhysicalIn(as->pml4, (void*) virt, true, &phys)) return false;
+        uint64_t n = MEM_FRAME_SIZE - (virt & (MEM_FRAME_SIZE - 1));
+        if (n > len) n = len;
         MEM_Copy((void*) phys, s, n);
         virt += n; s += n; len -= n;
     }

@@ -19,10 +19,6 @@ void* gonj_map(uint64_t size) {
     return r == (uint64_t) -1 ? NULL : (void*) r;
 }
 
-int64_t gonj_spawn(const char* name, uint64_t arg) {
-    return (int64_t) gonj_syscall3(SYS_SPAWN, (uint64_t) name, strlen(name), arg);
-}
-
 void gonj_log(const char* s) { gonj_syscall3(SYS_LOG, (uint64_t) s, strlen(s), 0); }
 
 void gonj_logf(const char* fmt, ...) {

@@ -18,6 +18,7 @@
 #include "src/paging/address_space.h"
 #include "src/cpu/usermode.h"
 #include "src/boot/bundle.h"
+#include "src/ipc/ipc.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -70,11 +71,12 @@ void _start(UEFIBootData* uefiBootData) {
 
     if (uefiBootData->bundleBase && Bundle_Init(uefiBootData->bundleBase, uefiBootData->bundleSize)) {
         const BundleEntry* init = Bundle_Find("init");
-        if (init) Proc_SpawnElf(init->name, init->data, init->size, 0);
-        else      print("no init in the boot bundle");
-    } else {
-        print("no valid boot bundle");
-    }
+        if (init) {
+            Process* p = Proc_SpawnElf(init->name, init->data, init->size, 0);
+            if (p) Ipc_GrantSpawner(p);
+        }
+        else print("no init in the boot bundle");
+    } else print("no valid boot bundle");
 
     while (true) {
         USB_Poll();

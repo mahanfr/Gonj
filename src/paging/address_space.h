@@ -37,7 +37,8 @@ void          AS_Switch(AddressSpace* as);
 bool AS_Map(AddressSpace* as, uint64_t virt, uint64_t phys, uint32_t flags);
 // Zeroed, owned frames. flags: VMM_WRITE and/or VMM_EXEC.
 bool AS_AllocPages(AddressSpace* as, uint64_t virt, uint64_t pages, uint32_t flags);
-// Kernel writes into an address space that need not be the active one.
+// Kernel writes into an address space with permissions.
+bool AS_CopyToUser(AddressSpace* as, uint64_t virt, const void* src, uint64_t len);
 bool AS_CopyTo(AddressSpace* as, uint64_t virt, const void* src, uint64_t len);
 // Copies out of user memory after checking that ring 3 may read every page involved.
 bool AS_CopyFromUser(AddressSpace* as, uint64_t virt, void* dst, uint64_t len);

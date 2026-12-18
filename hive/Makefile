@@ -4,8 +4,8 @@ CFLAGS  = -ffreestanding -fPIE -fno-plt -fno-stack-protector -fno-asynchronous-u
           -fno-tree-loop-distribute-patterns -O2 -g -Wall -Wextra -Wmissing-prototypes -I.
 LDFLAGS = -T linker.ld -static -nostdlib -z max-page-size=0x1000 -z noexecstack
 
-PROGRAMS = init hello memtest crash
-LIB_OBJS = build/crt0.o build/libgonj.o build/format.o build/malloc.o
+PROGRAMS = init echo
+LIB_OBJS = build/crt0.o build/libgonj.o build/format.o build/malloc.o build/ipc.o
 
 all: build/bundle.bin
 
@@ -13,7 +13,7 @@ build/mkbundle: ../tools/mkbundle.c
 	@mkdir -p build
 	gcc -O2 -Wall -o $@ $<
 
-build/%.o: %.c gonj.h
+build/%.o: %.c gonj.h gonj_ipc.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
 

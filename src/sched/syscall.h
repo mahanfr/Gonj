@@ -11,7 +11,6 @@
 #define SYS_EXIT   4   // (uint64_t code)       -> !
 #define SYS_GETPID 5   // ()                    -> pid
 #define SYS_MAP    7   // (uint64_t size)       -> address of fresh zeroed RW pages / -1
-#define SYS_SPAWN  8   // (name, nameLen, arg)  -> pid of the new process / -1
 #define SYS_UPTIME 6   // ()                    -> milliseconds since boot of the scheduler
 
 // Enables SYSCALL/SYSRET (EFER.SCE, STAR, LSTAR, SFMASK). Call after CPU_InitBSP().

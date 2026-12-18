@@ -5,12 +5,12 @@
 #include "../cpu/msr.h"
 #include "../cpu/percpu.h"
 #include "../gdt/gdt.h"
-#include "../boot/bundle.h"
 #include "../klog.h"
 #include "../proc/uservm.h"
 #include "../memory.h"
 #include "../paging/address_space.h"
 #include "../paging/page_table_manager.h"
+#include "../ipc/ipc.h"
 
 #define MSR_EFER   0xC0000080u
 #define MSR_STAR   0xC0000081u
@@ -68,20 +68,6 @@ static uint64_t SysMap(uint64_t size) {
     return va;
 }
 
-// Starts a program from the boot bundle. (Any process may do this for now; capabilities come with IPC.)
-static uint64_t SysSpawn(uint64_t namePtr, uint64_t nameLen, uint64_t arg) {
-    Process* p = Proc_Current();
-    if (!p || nameLen == 0 || nameLen > 31) return (uint64_t) -1;
-    char name[32];
-    if (!AS_CopyFromUser(p->as, namePtr, name, nameLen)) return (uint64_t) -1;
-    name[nameLen] = 0;
-
-    const BundleEntry* e = Bundle_Find(name);
-    if (!e) return (uint64_t) -1;
-    Process* np = Proc_SpawnElf(e->name, e->data, e->size, arg);
-    return np ? np->pid : (uint64_t) -1;
-}
-
 void SyscallDispatch(TrapFrame* tf) {
     uint64_t result = (uint64_t) -1;
 
@@ -93,8 +79,7 @@ void SyscallDispatch(TrapFrame* tf) {
         case SYS_GETPID: result = Proc_Current() ? Proc_Current()->pid : 0; break;
         case SYS_UPTIME: result = Sched_Uptime();        break;
         case SYS_MAP:    result = SysMap(tf->rdi);       break;
-        case SYS_SPAWN:  result = SysSpawn(tf->rdi, tf->rsi, tf->rdx); break;
-        default: break;
+        default: result = (uint64_t) Ipc_Syscall(tf); break;
     }
 
     tf->rax    = result;
