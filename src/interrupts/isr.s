@@ -53,6 +53,22 @@ ISR_NOERR 31
 ISR_NOERR 32        # 0x20 PIT
 ISR_NOERR 33        # 0x21 keyboard
 ISR_NOERR 64        # 0x40 APIC timer
+ISR_NOERR 80
+ISR_NOERR 81
+ISR_NOERR 82
+ISR_NOERR 83
+ISR_NOERR 84
+ISR_NOERR 85
+ISR_NOERR 86
+ISR_NOERR 87
+ISR_NOERR 88
+ISR_NOERR 89
+ISR_NOERR 90
+ISR_NOERR 91
+ISR_NOERR 92
+ISR_NOERR 93
+ISR_NOERR 94
+ISR_NOERR 95
 ISR_NOERR 255       # 0xFF APIC spurious
 
 # Stack on entry: vector, error, rip, cs, rflags, rsp, ss
@@ -133,8 +149,14 @@ IsrStubTable:
     .quad isr16, isr17, isr18, isr19, isr20, isr21, isr22, isr23
     .quad isr24, isr25, isr26, isr27, isr28, isr29, isr30, isr31
 
-.globl IsrStubIrqTable              # PIT, keyboard, APIC timer, APIC spurious
+# PIT, keyboard, APIC timer, APIC spurious
+.globl IsrStubIrqTable
 IsrStubIrqTable:
     .quad isr32, isr33, isr64, isr255
+
+.globl IsrStubUserIrqTable
+IsrStubUserIrqTable:
+    .quad isr80, isr81, isr82, isr83, isr84, isr85, isr86, isr87
+    .quad isr88, isr89, isr90, isr91, isr92, isr93, isr94, isr95
 
 .section .note.GNU-stack,"",@progbits

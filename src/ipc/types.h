@@ -8,7 +8,17 @@
 // label of a kernel notification, users can't send it
 #define MSG_NOTIFY     (~0ULL)
 
-typedef enum { CAP_NONE = 0, CAP_ENDPOINT, CAP_PROCESS, CAP_REPLY, CAP_SPAWNER } CapType;
+typedef enum {
+    CAP_NONE = 0,
+    CAP_ENDPOINT,
+    CAP_PROCESS,
+    CAP_REPLY,
+    CAP_SPAWNER,
+    CAP_MMIO,
+    CAP_IOPORT,
+    CAP_IRQ,
+    CAP_DMA
+} CapType;
 
 // send, call, notify
 #define R_SEND   (1u << 0)
@@ -18,9 +28,16 @@ typedef enum { CAP_NONE = 0, CAP_ENDPOINT, CAP_PROCESS, CAP_REPLY, CAP_SPAWNER }
 #define R_KILL   (1u << 3)
 #define R_WATCH  (1u << 4)
 #define R_SPAWN  (1u << 5)
+// use a hardware resource (map, in/out, bind, alloc)
+#define R_USE    (1u << 6)
 
 typedef struct Endpoint Endpoint;
 
+// Hardware capabilities describe a range:
+//   MMIO   physical base, size in bytes
+//   IOPORT first port, number of ports
+//   IRQ    id 0: first GSI, number of GSIs.  id 1: MSI pool, size = max vectors
+//   DMA    base = highest physical address allowed (0 = no limit), size = page quota
 typedef struct {
     uint8_t   type;
     uint8_t   rights;
@@ -30,9 +47,9 @@ typedef struct {
     uint32_t  seq;
     // ENDPOINT only
     Endpoint* ep;
+    uint64_t  base, size;
 } Cap;
 
-// Same layout as gonj_msg in user space.
 typedef struct {
     uint64_t label;
     uint64_t data[4];

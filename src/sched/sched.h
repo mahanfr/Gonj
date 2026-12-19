@@ -22,6 +22,7 @@ typedef struct Process {
     Cap           caps[CAP_SLOTS];
     Cap           watch;
     uint64_t      watchBits;
+    uint64_t      dmaPages;
 } Process;
 
 typedef struct Thread {

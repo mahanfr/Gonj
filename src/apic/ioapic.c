@@ -95,3 +95,35 @@ bool IOAPIC_RouteISA(uint8_t isaIrq, uint8_t vector, uint32_t destApicId) {
     }
     return false;
 }
+
+static IoApic* FindIo(uint32_t gsi, uint32_t* index) {
+    for (int i = 0; i < g_ioapicCount; i++) {
+        IoApic* io = &g_ioapics[i];
+        if (gsi >= io->gsiBase && gsi < io->gsiBase + io->entries) { *index = gsi - io->gsiBase; return io; }
+    }
+    return NULL;
+}
+
+// Programs one GSI (no ISA override lookup). The entry is live as soon as this returns.
+bool IOAPIC_RouteGsi(uint32_t gsi, uint8_t vector, uint32_t destApicId, bool activeLow, bool level) {
+    uint32_t index;
+    IoApic* io = FindIo(gsi, &index);
+    if (!io) return false;
+    uint32_t low = vector;
+    if (activeLow) low |= REDIR_ACTIVE_LOW;
+    if (level)     low |= REDIR_LEVEL;
+    // quiet while the destination changes
+    Write(io, IOAPIC_REDIR(index), low | REDIR_MASKED);
+    Write(io, IOAPIC_REDIR(index) + 1, destApicId << 24);
+    Write(io, IOAPIC_REDIR(index), low);
+    return true;
+}
+
+void IOAPIC_SetMask(uint32_t gsi, bool masked) {
+    uint32_t index;
+    IoApic* io = FindIo(gsi, &index);
+    if (!io) return;
+    uint32_t low = Read(io, IOAPIC_REDIR(index));
+    low = masked ? (low | REDIR_MASKED) : (low & ~REDIR_MASKED);
+    Write(io, IOAPIC_REDIR(index), low);
+}

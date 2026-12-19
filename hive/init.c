@@ -3,13 +3,19 @@
 #include <stdint.h>
 
 #define SPAWNER 0
+#define MMIO    1
 
 // First process. Starts the other bundle programs and reports what happened.
 int gonj_main(uint64_t arg) {
-    (void) arg;
+    int pci = (int) gonj_derive(MMIO, arg, 1 << 20, R_USE | R_DUP);
+    uint32_t pcicap = (uint32_t) pci;
+    int64_t lister = gonj_spawn_caps(SPAWNER, "pcilist", 0, &pcicap, 1);
+    gonj_close(pci);
+    gonj_logf("init: pcilist -> %lld", (long long) lister);
+
     int ep = (int) gonj_ep_create();
     int events = (int) gonj_ep_create();
-    uint32_t server = (uint32_t) gonj_dup(ep, R_RECV);
+    uint32_t server = (uint32_t) gonj_dup(ep, R_RECV | R_DUP);
 
     int echo = (int) gonj_spawn_caps(SPAWNER, "echo", 0, &server, 1);
     gonj_close((int) server);

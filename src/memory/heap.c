@@ -112,7 +112,7 @@ HeapSegHdr* MEM_HeapSegHdrSplit(HeapSegHdr* h, size_t len) {
 // and link pointers in sync.
 void MEM_HeapSegHdrCombineForward(HeapSegHdr* hshdr) {
     if (hshdr->next == NULL) return;
-    if (!hshdr->free) return;
+    if (!hshdr->free || !hshdr->next->free) return;
 
     if (hshdr->next == g_LastHdr) g_LastHdr = hshdr;
 

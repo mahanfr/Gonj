@@ -5,6 +5,7 @@
 #include "../memory.h"
 #include "../memory/heap.h"
 #include "../paging/address_space.h"
+#include "hw.h"
 
 // The kernel is non-preemptible on one CPU and syscalls run with IF=0, so nothing here
 // needs a lock. SMP will need one.
@@ -224,7 +225,7 @@ static int64_t DoReply(Thread* t, uint64_t h, uint64_t uptr) {
 
     Thread* caller = Sched_FindThread(c->id);
     bool alive = caller && caller->replySeq == c->seq;
-    MEM_Set(c, 0, sizeof(*c));          // one-shot
+    MEM_Set(c, 0, sizeof(*c));
 
     if (!alive) { CapDrop(&t->xfer); return E_DEAD; }
     Transfer(t, caller);
@@ -285,6 +286,16 @@ static int64_t DoWatch(Process* p, uint64_t ph, uint64_t eh, uint64_t bits) {
     return 0;
 }
 
+Cap* Ipc_CapGet(Process* p, uint64_t h, CapType t, uint8_t r, int64_t* e) {
+    return CapGet(p, h, t, r, e);
+}
+
+void     Ipc_CapRef(const Cap* c)   { CapRef(c); }
+void     Ipc_CapDrop(Cap* c)        { CapDrop(c); }
+uint32_t Ipc_CapInstall(Process* p, Cap c) { return CapInstall(p, c); }
+bool     Ipc_HasFreeSlot(const Process* p) { return HasFreeSlot(p); }
+void     Ipc_Signal(Endpoint* ep, uint64_t bits) { Signal(ep, bits); }
+
 void Ipc_ThreadAbort(Thread* t) {
     if (t->waitingOn) {
         Unlink(&t->waitingOn->senders, t);
@@ -299,6 +310,7 @@ void Ipc_ProcessCleanup(Process* p) {
     for (uint32_t i = 0; i < CAP_SLOTS; i++) CapDrop(&p->caps[i]);
     if (p->watch.type == CAP_ENDPOINT) Signal(p->watch.ep, p->watchBits);
     CapDrop(&p->watch);
+    Hw_ProcessCleanup(p);
 }
 
 void Ipc_GrantSpawner(Process* p) {
@@ -355,6 +367,6 @@ int64_t Ipc_Syscall(TrapFrame* tf) {
         if (c->id == p->pid) Thread_Exit();
         return Sched_KillProcess(c->id) ? 0 : E_DEAD;
     }
-    default: return E_INVAL;
+    default: return Hw_Syscall(tf);
     }
 }

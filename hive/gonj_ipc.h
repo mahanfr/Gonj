@@ -12,6 +12,7 @@
 #define R_KILL  (1u << 3)
 #define R_WATCH (1u << 4)
 #define R_SPAWN (1u << 5)
+#define R_USE   (1u << 6)
 
 typedef struct {
     uint64_t label;
@@ -32,5 +33,26 @@ int64_t gonj_close(int h);
 int64_t gonj_dup(int h, uint32_t rights);
 int64_t gonj_kill(int proc);
 int64_t gonj_watch(int proc, int ep, uint64_t bits);
+
+// (all return >= 0 on success, negative on error)
+// Handles given to init by the kernel: 0 spawner, 1 MMIO, 2 I/O ports, 3 GSIs, 4 MSI pool, 5 DMA.
+typedef struct {
+    uint64_t addr;
+    uint32_t data;
+    uint32_t pad;
+} gonj_msi;
+
+// range caps: offset, size. DMA: max address, pages
+int64_t gonj_derive(int cap, uint64_t a, uint64_t b, uint32_t rights);
+// NULL on error
+void*   gonj_mmio_map(int mmio, uint64_t offset, uint64_t size);
+// NULL on error
+void*   gonj_dma_alloc(int dma, uint64_t size, uint64_t* phys);
+int64_t gonj_io_in(int io, uint16_t port, int width);
+int64_t gonj_io_out(int io, uint16_t port, int width, uint32_t value);
+// flags: 1 level, 2 active low
+int64_t gonj_irq_bind(int irq, int ep, uint64_t bits, uint32_t flags);
+int64_t gonj_irq_msi(int pool, int ep, uint64_t bits, gonj_msi* out);
+int64_t gonj_irq_ack(int irq);
 
 #endif

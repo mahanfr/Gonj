@@ -12,6 +12,7 @@
 #include "../sched/sched.h"
 #include "../sched/syscall.h"
 #include "../userinput/keyboard.h"
+#include "../ipc/hw.h"
 
 // isr.s depends on this layout
 _Static_assert(sizeof(TrapFrame)           == 688, "TrapFrame size (isr.s)");
@@ -22,6 +23,7 @@ _Static_assert(offsetof(TrapFrame, ss)     == 680, "TrapFrame.ss (isr.s)");
 
 extern const uint64_t IsrStubTable[32];
 extern const uint64_t IsrStubIrqTable[4];
+extern const uint64_t IsrStubUserIrqTable[16];
 
 static const char* const kExceptionNames[32] = {
     "Divide Error", "Debug", "NMI", "Breakpoint", "Overflow", "Bound Range Exceeded",
@@ -44,6 +46,10 @@ void ISR_Install(void) {
     INTH_SetIST(8, 1);
     // page faults run on the thread's kernel stack (they can kill a thread)
     INTH_SetIST(14, 0);
+
+    for (int i=0; i < HW_IRQ_SLOTS; i++) {
+        INTH_SetInterruptHandler((uint8_t)(HW_IRQ_VECTOR_BASE + i), IsrStubUserIrqTable[i]);
+    }
 }
 
 bool ISR_IsInstalled(void) {
@@ -80,8 +86,12 @@ static void Exception(TrapFrame* tf) {
 void IsrDispatch(TrapFrame* tf) {
     if (tf->vector < 32) { Exception(tf); return; }
 
+    if (tf->vector >= HW_IRQ_VECTOR_BASE && tf->vector < HW_IRQ_VECTOR_BASE + HW_IRQ_SLOTS) {
+        Hw_IrqFire(tf->vector - HW_IRQ_VECTOR_BASE);
+        return;
+    }
     switch (tf->vector) {
-        // pseudo vector built by SyscallEntry (no IDT gate: `int 0x80` just faults)
+        // pseudo vector built by SyscallEntry
         case 0x80:
             SyscallDispatch(tf);
             break;
