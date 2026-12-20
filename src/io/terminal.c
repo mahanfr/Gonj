@@ -4,6 +4,7 @@
 #include "../graphics/terminal.h"
 #include "../input/input.h"
 #include "../shell/shell.h"
+#include "../ipc/console.h"
 
 typedef struct { } TermColor;
 
@@ -73,6 +74,7 @@ void TerminalChar(int buffer, char c) {
 
 // Pops key events; on Enter the typed line is copied out and handed to the shell.
 void TerminalUpdate(void) {
+    if (Console_Claimed()) return;
     KeyEvent e;
     while (INPUT_Pop(INPUT_OWNER_TERMINAL, &e)) {
         char c = KEY_EVENT_CHAR(e);

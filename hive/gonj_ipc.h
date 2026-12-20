@@ -13,6 +13,7 @@
 #define R_WATCH (1u << 4)
 #define R_SPAWN (1u << 5)
 #define R_USE   (1u << 6)
+#define R_WRITE (1u << 7)
 
 typedef struct {
     uint64_t label;
@@ -54,5 +55,11 @@ int64_t gonj_io_out(int io, uint16_t port, int width, uint32_t value);
 int64_t gonj_irq_bind(int irq, int ep, uint64_t bits, uint32_t flags);
 int64_t gonj_irq_msi(int pool, int ep, uint64_t bits, gonj_msi* out);
 int64_t gonj_irq_ack(int irq);
+
+// Shared memory. create returns a handle (R_USE|R_WRITE|R_DUP). Make a read-only copy with
+// gonj_dup(h, R_USE | R_DUP). Mapping covers the whole object; NULL on error.
+int64_t gonj_shm_create(uint64_t size);
+void*   gonj_shm_map(int shm);
+int64_t gonj_shm_unmap(void* addr);
 
 #endif

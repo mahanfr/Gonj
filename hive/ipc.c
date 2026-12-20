@@ -38,7 +38,7 @@ int64_t gonj_kill(int proc)                   { return sys3(17, proc, 0, 0); }
 int64_t gonj_watch(int p, int ep, uint64_t b) { return sys3(18, p, ep, b); }
 
 
-int64_t gonj_derive(int cap, uint64_t a, uint64_t b, uint32_t rights) { 
+int64_t gonj_derive(int cap, uint64_t a, uint64_t b, uint32_t rights) {
     return sys4(25, cap, a, b, rights);
 }
 void*   gonj_mmio_map(int mmio, uint64_t offset, uint64_t size) {
@@ -54,3 +54,12 @@ int64_t gonj_io_out(int io, uint16_t port, int width, uint32_t value) { return s
 int64_t gonj_irq_bind(int irq, int ep, uint64_t bits, uint32_t flags) { return sys4(23, irq, ep, bits, flags); }
 int64_t gonj_irq_msi(int pool, int ep, uint64_t bits, gonj_msi* out)  { return sys4(26, pool, ep, bits, (uint64_t) out); }
 int64_t gonj_irq_ack(int irq)                                         { return sys3(24, irq, 0, 0); }
+
+int64_t gonj_shm_create(uint64_t size) { return sys3(27, size, 0, 0); }
+
+void* gonj_shm_map(int shm) {
+    int64_t r = sys3(28, shm, 0, 0);
+    return r < 0 ? NULL : (void*) r;
+}
+
+int64_t gonj_shm_unmap(void* addr) { return sys3(29, (uint64_t) addr, 0, 0); }
