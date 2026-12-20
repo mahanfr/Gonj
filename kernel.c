@@ -21,6 +21,7 @@
 #include "src/boot/bundle.h"
 #include "src/ipc/ipc.h"
 #include "src/ipc/hw.h"
+#include "src/ipc/console.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -84,6 +85,7 @@ void _start(UEFIBootData* uefiBootData) {
             if (p) {
                 Ipc_GrantSpawner(p);
                 Hw_GrantRoot(p);
+                Console_GrantRoot(p);
             }
         }
         else print("no init in the boot bundle");

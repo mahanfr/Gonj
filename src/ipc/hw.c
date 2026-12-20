@@ -7,7 +7,7 @@
 #include "../paging/address_space.h"
 #include "../paging/page_frame_allocator.h"
 #include "../paging/page_table_manager.h"
-#include "../proc/uservm.h"
+#include "shm.h"
 
 // Same rules as ipc.c: syscalls run with IF=0, and the IRQ path only touches slots that
 // were filled completely before the line was unmasked.
@@ -63,22 +63,22 @@ void Hw_GrantRoot(Process* p) {
     (void) Ipc_CapInstall(p, dma);
 }
 
-static uint64_t UserReserve(Process* p, uint64_t pages) {
+uint64_t Hw_UserReserve(Process* p, uint64_t pages) {
     if (p->mmapNext + (pages + 1) * MEM_FRAME_SIZE > AS_USER_END - 0x100000000ULL) return 0;
     uint64_t va = p->mmapNext;
     p->mmapNext += (pages + 1) * MEM_FRAME_SIZE;
     return va;
 }
 
-static void UnmapRange(Process* p, uint64_t va, uint64_t pages) {
+void Hw_UnmapRange(Process* p, uint64_t va, uint64_t pages) {
     for (uint64_t i = 0; i < pages; i++)
         (void) PTM_UnmapPageIn(p->as->pml4, (void*)(va + i * MEM_FRAME_SIZE), NULL);
 }
 
-static bool MapRange(Process* p, uint64_t va, uint64_t phys, uint64_t pages, uint32_t flags) {
+bool Hw_MapRange(Process* p, uint64_t va, uint64_t phys, uint64_t pages, uint32_t flags) {
     for (uint64_t i = 0; i < pages; i++) {
         if (!AS_Map(p->as, va + i * MEM_FRAME_SIZE, phys + i * MEM_FRAME_SIZE, flags)) {
-            UnmapRange(p, va, i);
+            Hw_UnmapRange(p, va, i);
             return false;
         }
     }
@@ -99,9 +99,9 @@ static int64_t MmioMap(Process* p, TrapFrame* tf) {
     if (end <= start || pages > MAX_MAP_PAGES) return E_INVAL;
     if (Forbidden(start, end)) return E_RIGHTS;
 
-    uint64_t va = UserReserve(p, pages);
+    uint64_t va = Hw_UserReserve(p, pages);
     if (!va) return E_NOMEM;
-    if (!MapRange(p, va, start, pages, VMM_WRITE | VMM_NOCACHE)) return E_NOMEM;
+    if (!Hw_MapRange(p, va, start, pages, VMM_WRITE | VMM_NOCACHE)) return E_NOMEM;
     return (int64_t)(va + (phys - start));
 }
 
@@ -118,16 +118,16 @@ static int64_t DmaAlloc(Process* p, TrapFrame* tf) {
     if (!phys) return E_NOMEM;
     MEM_Set(phys, 0, pages * MEM_FRAME_SIZE);
 
-    uint64_t va = UserReserve(p, pages);
+    uint64_t va = Hw_UserReserve(p, pages);
     // Not VMM_OWNED on purpose: if the driver dies the device may still be writing to
     // these frames, so they are never given back (see INTEGRATE_HW.md).
-    if (!va || !MapRange(p, va, (uint64_t) phys, pages, VMM_WRITE)) {
+    if (!va || !Hw_MapRange(p, va, (uint64_t) phys, pages, VMM_WRITE)) {
         PFA_FreePages(phys, pages);
         return E_NOMEM;
     }
     uint64_t physVal = (uint64_t) phys;
     if (!AS_CopyToUser(p->as, tf->rdx, &physVal, sizeof(physVal))) {
-        UnmapRange(p, va, pages);
+        Hw_UnmapRange(p, va, pages);
         PFA_FreePages(phys, pages);
         return E_INVAL;
     }
@@ -186,7 +186,8 @@ static int64_t IrqBind(Process* p, TrapFrame* tf, bool msi) {
             if (g_irq[i].used && g_irq[i].msi && g_irq[i].pid == p->pid) owned++;
         if (owned >= c->size) return E_NOMEM;
     } else {
-        if (c->id != 0 || c->size != 1) return E_INVAL;     // derive a single GSI first
+        // derive a single GSI first
+        if (c->id != 0 || c->size != 1) return E_INVAL;
         gsi = (uint32_t) c->base;
         for (uint32_t i = 0; i < HW_IRQ_SLOTS; i++)
             if (g_irq[i].used && !g_irq[i].msi && g_irq[i].gsi == gsi) return E_INVAL;
@@ -294,6 +295,6 @@ int64_t Hw_Syscall(TrapFrame* tf) {
     case SYS_IRQ_MSI:   return IrqBind(p, tf, true);
     case SYS_IRQ_ACK:   return IrqAck(p, tf->rdi);
     case SYS_DERIVE:    return Derive(p, tf);
-    default:            return E_INVAL;
+    default:            return Shm_Syscall(tf);
     }
 }

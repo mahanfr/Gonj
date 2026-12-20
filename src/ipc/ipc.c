@@ -6,6 +6,7 @@
 #include "../memory/heap.h"
 #include "../paging/address_space.h"
 #include "hw.h"
+#include "shm.h"
 
 // The kernel is non-preemptible on one CPU and syscalls run with IF=0, so nothing here
 // needs a lock. SMP will need one.
@@ -47,6 +48,7 @@ static void Finish(Thread* t, int64_t result) {
 }
 
 static void CapRef(const Cap* c) {
+    if (c->type == CAP_MEM) { c->shm->refs++; return;}
     if (c->type != CAP_ENDPOINT) return;
     c->ep->refs++;
     if (c->rights & R_RECV) c->ep->recvRefs++;
@@ -62,6 +64,7 @@ static void CapDrop(Cap* c) {
         if (t && t->replySeq == old.seq) Finish(t, E_DEAD);
         return;
     }
+    if (old.type == CAP_MEM) { Shm_Release(old.shm); return; }
     if (old.type != CAP_ENDPOINT) return;
 
     Endpoint* ep = old.ep;
@@ -310,6 +313,7 @@ void Ipc_ProcessCleanup(Process* p) {
     for (uint32_t i = 0; i < CAP_SLOTS; i++) CapDrop(&p->caps[i]);
     if (p->watch.type == CAP_ENDPOINT) Signal(p->watch.ep, p->watchBits);
     CapDrop(&p->watch);
+    Shm_ProcessCleanup(p);
     Hw_ProcessCleanup(p);
 }
 

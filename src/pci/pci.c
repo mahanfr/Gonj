@@ -22,7 +22,9 @@ static void EnumerateFunction(uint64_t deviceAddress, uint64_t func) {
     if (pciDeviceHeader->Class == 0x01 &&
             pciDeviceHeader->subclass == 0x06 &&
             pciDeviceHeader->progIF == 0x01) {
+#ifdef KERNEL_AHCI
         (void) AHCI_AHCIDriver(pciDeviceHeader);
+#endif
     } else if (pciDeviceHeader->Class == 0x0C && pciDeviceHeader->subclass == 0x03 &&
             pciDeviceHeader->progIF == 0x30) {
         (void) USB_Init(pciDeviceHeader);

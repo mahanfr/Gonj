@@ -35,4 +35,7 @@ int64_t Hw_Syscall(TrapFrame* tf);
 void    Hw_IrqFire(uint32_t slot);
 void    Hw_ProcessCleanup(Process* p);
 
+uint64_t Hw_UserReserve(Process* p, uint64_t pages);
+bool     Hw_MapRange(Process* p, uint64_t va, uint64_t phys, uint64_t pages, uint32_t flags);
+void     Hw_UnmapRange(Process* p, uint64_t va, uint64_t pages);
 #endif

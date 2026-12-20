@@ -17,7 +17,9 @@ typedef enum {
     CAP_MMIO,
     CAP_IOPORT,
     CAP_IRQ,
-    CAP_DMA
+    CAP_DMA,
+    CAP_MEM,
+    CAP_CONSOLE,
 } CapType;
 
 // send, call, notify
@@ -30,8 +32,11 @@ typedef enum {
 #define R_SPAWN  (1u << 5)
 // use a hardware resource (map, in/out, bind, alloc)
 #define R_USE    (1u << 6)
+// MEM: map it writable
+#define R_WRITE  (1u << 7)
 
 typedef struct Endpoint Endpoint;
+typedef struct ShmObj   ShmObj;
 
 // Hardware capabilities describe a range:
 //   MMIO   physical base, size in bytes
@@ -45,10 +50,23 @@ typedef struct {
     uint32_t  id;
     // REPLY: which call of that thread
     uint32_t  seq;
-    // ENDPOINT only
-    Endpoint* ep;
+    union {
+        // ENDPOINT only
+        Endpoint* ep;
+        // MEM (size = bytes)
+        ShmObj*   shm;
+    };
     uint64_t  base, size;
 } Cap;
+
+// One mapping of a shared memory object in a process.
+typedef struct {
+    uint64_t va;
+    uint64_t pages;
+    ShmObj* obj;
+} ShmMap;
+
+#define SHM_MAPS 8
 
 typedef struct {
     uint64_t label;

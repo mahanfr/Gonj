@@ -23,6 +23,7 @@ typedef struct Process {
     Cap           watch;
     uint64_t      watchBits;
     uint64_t      dmaPages;
+    ShmMap        shm[SHM_MAPS];
 } Process;
 
 typedef struct Thread {
