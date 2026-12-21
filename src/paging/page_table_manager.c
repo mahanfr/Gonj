@@ -93,6 +93,7 @@ bool PTM_MapIn(PageTable* root, void *virt, void *phys, uint32_t flags) {
         PDE_SetFlag(&e, PT_CACHEDISABLED, true);
         PDE_SetFlag(&e, PT_WRITETHROUGH, true);
     }
+    else if (flags & VMM_WRITETHROUGH) PDE_SetFlag(&e, PT_WRITETHROUGH, true);
     pt->entries[ix.PT_i] = e;
 
     if (PDE_GetFlag(&old, PT_PRESENT)) Invlpg(v);

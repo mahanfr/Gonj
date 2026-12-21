@@ -9,12 +9,10 @@
 #include "memory.h"
 #include "cpu/msr.h"
 #include "pci/acpi.h"
-#include "pci/pci.h"
 #include "graphics/terminal.h"
 #include "panic.h"
 #include <stdint.h>
 #include "interrupts/isr.h"
-#include "boot/bundle.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -122,10 +120,7 @@ void InitializeACPI(UEFIBootData* uefiBootData) {
         print("ACPI: Invalid RSDP\n");
         return;
     }
-    MCFGHeader* mcfg = (MCFGHeader*) ACPI_FindTable(uefiBootData->rsdp, "MCFG");
-    if (mcfg == NULL) {
+    if (ACPI_FindTable(uefiBootData->rsdp, "MCFG") == NULL) {
         print("ACPI: MCFG table not found\n");
-        return;
     }
-    PCI_EnumeratePCI(mcfg);
 }

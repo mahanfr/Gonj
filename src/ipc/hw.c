@@ -101,7 +101,8 @@ static int64_t MmioMap(Process* p, TrapFrame* tf) {
 
     uint64_t va = Hw_UserReserve(p, pages);
     if (!va) return E_NOMEM;
-    if (!Hw_MapRange(p, va, start, pages, VMM_WRITE | VMM_NOCACHE)) return E_NOMEM;
+    uint32_t flags = VMM_WRITE | (c->id == 1 ? VMM_WRITETHROUGH : VMM_NOCACHE);
+    if (!Hw_MapRange(p, va, start, pages, flags)) return E_NOMEM;
     return (int64_t)(va + (phys - start));
 }
 

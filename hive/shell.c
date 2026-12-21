@@ -1,11 +1,11 @@
 #include "gonj_ipc.h"
-#include "gonj_console.h"
+#include "termproto.h"
 #include "fsproto.h"
 #include <stdarg.h>
 
-// Handles: 0 console, 1 file system server (send side).
-#define H_CON 0
-#define H_FS  1
+// Handles: 0 terminal server (send side), 1 file system server (send side).
+#define H_TERM 0
+#define H_FS   1
 #define BUF_BYTES 65536
 #define LINE_MAX  256
 #define ARGS_MAX  8
@@ -15,12 +15,16 @@ static uint64_t g_len;                      // length of the last answer
 static uint32_t g_cols = 80, g_rows = 24;
 static uint32_t g_row, g_col;
 static int      g_quit;
-static char     g_out[256];
+static char     g_out[1024];
 static size_t   g_outn;
+static char*    g_tbuf;                     // mailbox shared with the terminal server
 
-// ---------------------------------------------------------------- console
 static void flush(void) {
-    if (g_outn) gonj_console_write(H_CON, g_out, g_outn);
+    if (g_outn && g_tbuf) {
+        memcpy(g_tbuf, g_out, g_outn);
+        gonj_msg m = { .label = TERM_WRITE, .data = { g_outn }, .handle = HANDLE_NONE };
+        gonj_call(H_TERM, &m);
+    }
     g_outn = 0;
 }
 
@@ -31,15 +35,17 @@ static void raw(char c) {
 
 static void rawstr(const char* s) { while (*s) raw(*s++); }
 
+// Blocks in the terminal server until a key arrives (no polling).
 static int getkey(void) {
     for (;;) {
-        int64_t k = gonj_console_read(H_CON);
-        if (k > 0) {
-            if (k & (KEYMOD_CTRL | KEYMOD_ALT | KEYMOD_GUI)) continue;
-            return (int)((k >> 8) & 0xFF);
-        }
         flush();
-        gonj_sleep(5);
+        gonj_msg m = { .label = TERM_READKEY, .handle = HANDLE_NONE };
+        int64_t r = gonj_call(H_TERM, &m);
+        if (r < 0) { gonj_sleep(100); continue; }                      // terminal is gone
+        if (m.data[0] != TERM_OK || !(m.data[1] & KEY_VALID)) continue;
+        uint64_t k = m.data[1];
+        if (k & (KEYMOD_CTRL | KEYMOD_ALT | KEYMOD_GUI)) continue;
+        return (int)((k >> 8) & 0xFF);
     }
 }
 
@@ -281,8 +287,16 @@ static void read_line(char* line) {
 
 int gonj_main(uint64_t arg) {
     (void) arg;
-    int64_t info = gonj_console_info(H_CON);
-    if (info > 0) { g_cols = (uint32_t)(info >> 16); g_rows = (uint32_t)(info & 0xFFFF); }
+    int tshm = (int) gonj_shm_create(4096);
+    g_tbuf = gonj_shm_map(tshm);
+    if (tshm < 0 || !g_tbuf) { gonj_log("shell: no shared memory"); return 1; }
+    gonj_msg tm = { .label = TERM_SETBUF, .data = { 4096 }, .handle = (uint32_t) tshm };
+    if (gonj_call(H_TERM, &tm) < 0 || tm.data[0] != TERM_OK) { gonj_log("shell: terminal unavailable"); return 1; }
+    gonj_msg im = { .label = TERM_INFO, .handle = HANDLE_NONE };
+    if (gonj_call(H_TERM, &im) >= 0 && im.data[0] == TERM_OK && im.data[1]) {
+        g_cols = (uint32_t)(im.data[1] >> 16);
+        g_rows = (uint32_t)(im.data[1] & 0xFFFF);
+    }
 
     int shm = (int) gonj_shm_create(BUF_BYTES);
     g_shared = gonj_shm_map(shm);
@@ -312,3 +326,4 @@ int gonj_main(uint64_t arg) {
         flush();
     }
 }
+

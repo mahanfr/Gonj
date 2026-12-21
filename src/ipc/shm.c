@@ -5,7 +5,6 @@
 #include "../memory/heap.h"
 #include "../paging/page_frame_allocator.h"
 #include "../paging/page_table_manager.h"
-#include "console.h"
 
 // 16 MiB per object. TODO: a per-process quota, right now any process can create objects
 // until memory runs out.
@@ -90,6 +89,6 @@ int64_t Shm_Syscall(TrapFrame* tf) {
     case SYS_SHM_CREATE: return Create(p, tf->rdi);
     case SYS_SHM_MAP:    return Map(p, tf->rdi);
     case SYS_SHM_UNMAP:  return Unmap(p, tf->rdi);
-    default:             return Console_Syscall(tf);
+    default:             return E_INVAL;
     }
 }

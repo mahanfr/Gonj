@@ -6,22 +6,20 @@
 #include "src/cpu/percpu.h"
 #include "src/graphics/terminal.h"
 #include "src/gdt/gdt.h"
+#include "src/ipc/bootinfo.h"
 #include "src/kernel_init.h"
 #include "src/memory/heap.h"
 #include "src/io/io.h"
-#include "src/io/terminal.h"
 #include "src/cpu/fpu.h"
 #include "src/pci/acpi.h"
 #include "src/sched/sched.h"
 #include "src/sched/syscall.h"
-#include "src/usb/xhci.h"
 #include "src/panic.h"
 #include "src/paging/address_space.h"
 #include "src/cpu/usermode.h"
 #include "src/boot/bundle.h"
 #include "src/ipc/ipc.h"
 #include "src/ipc/hw.h"
-#include "src/ipc/console.h"
 
 extern uint64_t _KernelStart;
 extern uint64_t _KernelEnd;
@@ -74,26 +72,22 @@ void _start(UEFIBootData* uefiBootData) {
     asm("sti");
 
     print("Kernel Initialized.\n");
-
-    APIC_Sleep(2000);
-    TerminalShellInit();
+    APIC_Sleep(1000);
 
     if (uefiBootData->bundleBase && Bundle_Init(uefiBootData->bundleBase, uefiBootData->bundleSize)) {
         const BundleEntry* init = Bundle_Find("init");
         if (init) {
-            Process* p = Proc_SpawnElf(init->name, init->data, init->size, ecam);
+            Process* p = Proc_SpawnElf(init->name, init->data, init->size, BOOTINFO_VA);
             if (p) {
                 Ipc_GrantSpawner(p);
                 Hw_GrantRoot(p);
-                Console_GrantRoot(p);
+                Boot_GrantInfo(p, uefiBootData, ecam);
             }
         }
         else print("no init in the boot bundle");
     } else print("no valid boot bundle");
 
     while (true) {
-        USB_Poll();
-        TerminalUpdate();
         Sched_Reap();
         Sched_Yield();
         asm ("hlt");

@@ -3,7 +3,6 @@
 #define STB_SPRINTF_IMPLEMENTATION
 #include "../stb_sprintf.h"
 #include "../memory.h"
-#include "../io/terminal.h"
 
 #include <stdarg.h>
 #define WHITE 0xFFFFFFFF
@@ -130,16 +129,13 @@ void print(const char* fmt, ...) {
     va_start(va, fmt);
     stbsp_vsnprintf(str, 512, fmt, va);
     va_end(va);
-    char* chr = str;
-    while (*chr != 0) {
-        switch (*chr) {
-            case '\0':
-                break;
-            default:
-                TerminalChar(STD_OUT, *chr);
-                break;
+    for (const char* c = str; *c; c++) {
+        switch (*c) {
+            case '\n': Term_NextLine(); break;
+            case '\t': Term_PutTab();   break;
+            case '\b': Term_ClearChar(); break;
+            default:   Term_PutChar(*c); break;
         }
-        chr++;
     }
 }
 

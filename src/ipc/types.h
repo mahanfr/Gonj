@@ -19,7 +19,6 @@ typedef enum {
     CAP_IRQ,
     CAP_DMA,
     CAP_MEM,
-    CAP_CONSOLE,
 } CapType;
 
 // send, call, notify

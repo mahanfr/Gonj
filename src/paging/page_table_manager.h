@@ -11,6 +11,7 @@
 #define VMM_NOCACHE         (1u << 2)
 #define VMM_USER            (1u << 3)
 #define VMM_OWNED           (1u << 4)
+#define VMM_WRITETHROUGH    (1u << 5)
 
 typedef struct {
     PageTable* PML4;
