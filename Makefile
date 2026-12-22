@@ -4,58 +4,56 @@ CFLAGS = -ffreestanding -fshort-wchar -Wall -Wextra -pedantic -Wmissing-prototyp
 		  -g -fno-omit-frame-pointer -fno-stack-protector -fno-pic -fno-pie -fno-tree-loop-distribute-patterns -O2
 LDFLAGS = -T ./linker.ld -static -Bsymbolic -nostdlib
 BUILD_DIR = build
-SRC_DIR = src
-MODULES_DIR = $(BUILD_DIR)/modules
+KERNEL_DIR = kernel
+KERNEL_BUILD_DIR = $(BUILD_DIR)/kernel
 
 ISODIR = $(BUILD_DIR)/isodir
 
 rwildcard = $(foreach d,$(wildcard $(1:=/*)),$(call rwildcard,$d,$2) $(filter $(subst *,%,$2),$d))
 
-SRC = $(call rwildcard,$(SRC_DIR),*.c)
-ASMSRC = $(call rwildcard,$(SRC_DIR),*.s)
-MODULE_OBJS  = $(patsubst $(SRC_DIR)/%.c, $(MODULES_DIR)/%.o, $(SRC))
-MODULE_OBJS += $(patsubst $(SRC_DIR)/%.s, $(MODULES_DIR)/%_asm.o, $(ASMSRC))
+SRC = $(call rwildcard,$(KERNEL_DIR),*.c)
+ASMSRC = $(call rwildcard,$(KERNEL_DIR),*.s)
+KERNEL_OBJS  = $(patsubst $(KERNEL_DIR)/%.c, $(KERNEL_BUILD_DIR)/%.o, $(SRC))
+KERNEL_OBJS += $(patsubst $(KERNEL_DIR)/%.s, $(KERNEL_BUILD_DIR)/%_asm.o, $(ASMSRC))
 
 MKFS = /sbin/mkfs.vfat
 TARGET = $(BUILD_DIR)/gonj.img
 ASSETS = ./assets/cp850-8x16.psf
 
-.PHONY: bootloader hive modules build bundle run
+.PHONY: bootloader system kernel bundle run
 
 bootloader:
 	$(MAKE) -C bootloader
 
-hive:
-	$(MAKE) -C hive
+system:
+	$(MAKE) -C system
 
-modules: always $(MODULE_OBJS)
+kernel: always $(KERNEL_OBJS)
 
-$(MODULES_DIR)/interrupts/interrupts.o: $(SRC_DIR)/interrupts/interrupts.c
+$(KERNEL_BUILD_DIR)/interrupts/interrupts.o: $(KERNEL_DIR)/interrupts/interrupts.c
 	@ echo CC $^
 	mkdir -p $(@D)
 	$(CC) -mno-red-zone -mgeneral-regs-only -ffreestanding -c $^ -o $@
 
-$(MODULES_DIR)/%_asm.o: $(SRC_DIR)/%.s
+$(KERNEL_BUILD_DIR)/%_asm.o: $(KERNEL_DIR)/%.s
 	@ echo AS $^
 	mkdir -p $(@D)
 	$(CC) -m64 $(CFLAGS) -c $^ -o $@
 
-$(MODULES_DIR)/%.o: $(SRC_DIR)/%.c
+$(KERNEL_BUILD_DIR)/%.o: $(KERNEL_DIR)/%.c
 	@ echo CC $^
 	mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $^ -o $@
 
-build: modules bootloader kernel.c
-	$(CC) -m64 -c kernel.c -o $(BUILD_DIR)/kernel.o $(C_KERNEL_FLAGS) -O2 $(CFLAGS)
-	$(LD) $(LDFLAGS) -o $(BUILD_DIR)/gonj.elf \
-		$(BUILD_DIR)/kernel.o $(MODULE_OBJS)
+build: kernel bootloader
+	$(LD) $(LDFLAGS) -o $(BUILD_DIR)/gonj.elf $(KERNEL_OBJS)
 
 base-img: always
 ifeq (,$(wildcard $(TARGET)))
 	dd if=/dev/zero of=$(TARGET) bs=512 count=93750
 endif
 
-bundle: base-img build hive
+bundle: base-img build system
 	$(MKFS) $(TARGET)
 	mmd -i $(TARGET) ::/EFI
 	mmd -i $(TARGET) ::/EFI/BOOT
@@ -63,7 +61,7 @@ bundle: base-img build hive
 	mcopy -i $(TARGET) ./bootloader/startup.nsh ::
 	mcopy -i $(TARGET) $(BUILD_DIR)/gonj.elf ::
 	mcopy -i $(TARGET) $(ASSETS) ::
-	mcopy -i $(TARGET) hive/build/bundle.bin ::
+	mcopy -i $(TARGET) system/build/bundle.bin ::
 	@ echo DONE. CREATED $(TARGET)
 
 run: bundle
@@ -78,4 +76,7 @@ run: bundle
 	-serial stdio -d guest_errors
 
 always:
-	mkdir -p $(MODULES_DIR)
+	mkdir -p $(KERNEL_BUILD_DIR)
+
+clean:
+	rm -rf $(BUILD_DIR)

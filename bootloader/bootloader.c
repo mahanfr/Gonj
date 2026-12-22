@@ -3,9 +3,9 @@
 #include "gnu-efi/inc/efidef.h"
 #include "gnu-efi/inc/efilib.h"
 #include <elf.h>
-#include "../src/boot/graphics.h"
-#include "../src/boot/fonts.h"
-#include "../src/boot/uefi_data.h"
+#include "../kernel/boot/graphics.h"
+#include "../kernel/boot/fonts.h"
+#include "../kernel/boot/uefi_data.h"
 #include "gnu-efi/inc/x86_64/efibind.h"
 
 #ifndef LOG
