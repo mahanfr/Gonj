@@ -1,6 +1,7 @@
 #include "../gonj_ipc.h"
 #include "../lib/proto/term.h"
 #include "../lib/proto/fs.h"
+#include "../lib/proto/process.h"
 #include "../lib/proc/load.h"
 #include "../lib/proc/elf.h"
 #include <stdarg.h>
@@ -222,36 +223,6 @@ static void cmd_uptime(int argc, char** argv) {
     emitf("up %llu.%03llu s\n", (unsigned long long)(ms / 1000), (unsigned long long)(ms % 1000));
 }
 
-static void cmd_run(int argc, char** argv) {
-    if (argc < 2) { emits("usage: run <file.elf>\n"); return; }
-    uint64_t size;
-    uint8_t* image = fs_load(H_FS, g_shared, argv[1], &size);
-    if (!image) { emits(g_shared); return; }
-
-    const char* name = argv[1];
-    for (const char* s = argv[1]; *s; s++) if (*s == '/' || *s == ':') name = s + 1;
-    char shortName[16];
-    str_copy(shortName, name, sizeof(shortName));
-
-    flush();
-    uint32_t caps[1] = { H_TERM };
-    const char* why = NULL;
-    int64_t proc = elf_spawn(H_SPAWNER, shortName, image, size, 0, caps, 1, &why);
-    free(image);
-    if (proc < 0) { emitf("run: %s (%lld)\n", why, (long long) proc); return; }
-
-    // wait for it to exit
-    if (gonj_watch((int) proc, g_events, 1) == 0) {
-        gonj_msg ev;
-        gonj_recv(g_events, &ev);
-    }
-    gonj_close((int) proc);
-
-    // the child registered its own buffer with the terminal: take it back
-    gonj_msg m = { .label = TERM_SETBUF, .data = { 4096 }, .handle = (uint32_t) g_tshm };
-    gonj_call(H_TERM, &m);
-}
-
 typedef struct {
     const char* name;
     void (*fn)(int argc, char** argv);
@@ -271,7 +242,6 @@ static const Command g_commands[] = {
     {"hexdump", cmd_hexdump, "hexdump <file> [offset]   (256 bytes)"},
     {"echo",    cmd_echo,    "echo [text]"},
     {"uptime",  cmd_uptime,  "time since the scheduler started"},
-    {"run",     cmd_run,     "run <file.elf>"},
 };
 #define COMMAND_COUNT (sizeof(g_commands) / sizeof(g_commands[0]))
 
@@ -321,6 +291,49 @@ static void read_line(char* line) {
     }
 }
 
+static int run_program(int argc, char** argv) {
+    static ProcessParams pp;
+    memset(&pp, 0, sizeof(pp));
+    pp.stdIn = 0; pp.stdOut = 1; pp.stdErr = 2; pp.fs = HANDLE_NONE;
+
+    size_t n = 0;
+    for (int i = 0; i < argc && n < sizeof(pp.cmdline) - 1; i++) {
+        int q = argv[i][0] == 0;
+        for (const char* s = argv[i]; *s; s++) if (*s == ' ' || *s == '\t') q = 1;
+        n += (size_t) snprintf(pp.cmdline + n, sizeof(pp.cmdline) - n,
+                               q ? "%s\"%s\"" : "%s%s", i ? " " : "", argv[i]);
+    }
+    fs(FS_PWD, 0, 0, NULL);
+    if (g_len) str_copy(pp.cwd, g_shared, sizeof(pp.cwd));
+
+    const char* cmd = argv[0];
+    int hasPath = 0, hasExt = 0;
+    for (const char* s = cmd; *s; s++) {
+        if (*s == '/' || *s == ':') { hasPath = 1; hasExt = 0; }
+        if (*s == '.') hasExt = 1;
+    }
+    char path[300];
+    snprintf(path, sizeof(path), "%s%s%s", hasPath ? "" : "sata0:/bin/", cmd, hasExt ? "" : ".elf");
+
+    uint64_t size;
+    uint8_t* image = fs_load(H_FS, g_shared, path, &size);
+    if (!image) return 0;
+
+    flush();
+    uint32_t caps[3] = { H_TERM, H_TERM, H_TERM };
+    const char* why = NULL;
+    int64_t proc = elf_spawn_block(H_SPAWNER, "app", image, size, &pp, sizeof(pp), PARAMS_VA,
+                                   0, caps, 3, &why);
+    free(image);
+    if (proc < 0) { emitf("%s: %s\n", cmd, why); return 1; }
+    if (gonj_watch((int) proc, g_events, 1) == 0) {
+        gonj_msg ev;
+        gonj_recv(g_events, &ev);
+    }
+    gonj_close((int) proc);
+    return 1;
+}
+
 int gonj_main(uint64_t arg) {
     (void) arg;
     g_tshm = (int) gonj_shm_create(4096);
@@ -359,7 +372,7 @@ int gonj_main(uint64_t arg) {
         for (size_t i = 0; i < COMMAND_COUNT; i++) {
             if (strcmp(argv[0], g_commands[i].name) == 0) { g_commands[i].fn(argc, argv); found = 1; break; }
         }
-        if (!found) emitf("%s: command not found (try help)\n", argv[0]);
+        if (!found && !run_program(argc, argv)) emitf("%s: command not found (try help)\n", argv[0]);
         flush();
     }
 }

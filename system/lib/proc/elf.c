@@ -11,9 +11,6 @@
 #define EHDR_BYTES  64
 #define MAX_PHNUM   16
 
-// Parses the file and copies every PT_LOAD segment into the child. The kernel
-// enforces address ranges, W^X and quotas, so these checks only protect the
-// loader itself and give readable errors.
 static const char* load(int proc, const uint8_t* f, uint64_t size, uint64_t* entry) {
     if (size < EHDR_BYTES)                        return "file too small";
     if (memcmp(f, "\x7F" "ELF", 4) != 0)          return "not an ELF file";
@@ -48,18 +45,30 @@ static const char* load(int proc, const uint8_t* f, uint64_t size, uint64_t* ent
     return entryOk ? NULL : "entry point is not in an executable segment";
 }
 
-int64_t elf_spawn(int spawner, const char* name, const void* image, uint64_t size,
-                  uint64_t arg, const uint32_t* caps, uint64_t ncaps, const char** why) {
+int64_t elf_spawn_block(int spawner, const char* name, const void* image, uint64_t size,
+                        const void* block, uint64_t blockSize, uint64_t blockVa,
+                        uint64_t arg, const uint32_t* caps, uint64_t ncaps, const char** why) {
     int64_t proc = gonj_proc_create(spawner, name);
     if (proc < 0) { *why = "cannot create process"; return proc; }
 
     uint64_t entry = 0;
     *why = load((int) proc, image, size, &entry);
+    if (!*why && block) {
+        if (gonj_proc_load((int) proc, blockVa, blockSize, block, blockSize, 0) < 0)
+            *why = "cannot pass parameters";
+        arg = blockVa;
+    }
     int64_t err = *why ? -4 : gonj_proc_start((int) proc, entry, arg, caps, ncaps);
     if (err < 0) {
         if (!*why) *why = "cannot start process";
-        gonj_close((int) proc);      // closing an unstarted process destroys it
+        gonj_close((int) proc);
         return err;
     }
     return proc;
 }
+
+int64_t elf_spawn(int spawner, const char* name, const void* image, uint64_t size,
+                  uint64_t arg, const uint32_t* caps, uint64_t ncaps, const char** why) {
+    return elf_spawn_block(spawner, name, image, size, NULL, 0, 0, arg, caps, ncaps, why);
+}
+

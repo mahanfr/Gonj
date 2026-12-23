@@ -63,7 +63,7 @@ bundle: base-img build system
 	mcopy -i $(TARGET) $(BUILD_DIR)/gonj.elf ::
 	mcopy -i $(TARGET) $(ASSETS) ::
 	mcopy -i $(TARGET) system/build/bundle.bin ::
-	mcopy -i $(TARGET) system/build/shell.elf system/build/hello.elf ::/bin
+	mcopy -i $(TARGET) system/build/shell.elf system/build/apps/*.elf ::/bin 
 	@ echo DONE. CREATED $(TARGET)
 
 run: bundle

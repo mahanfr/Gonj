@@ -10,7 +10,8 @@ BUILD          := build
 CORE_DIR       := core
 LIB_DIR        := lib
 FS_DIR         := lib/fs
-DISK_PROG_DIR  := programs
+DISK_PROG_DIR  := bin
+CRT_DIR        := lib/crt
 
 # Sources
 LIB_COMMON_SRC := $(filter-out $(FS_DIR)/%, $(call rwildcard,$(LIB_DIR),*.c))
@@ -21,15 +22,20 @@ DISK_SRC       := $(call rwildcard,$(DISK_PROG_DIR),*.c)
 DISK_ELFS      := $(patsubst $(DISK_PROG_DIR)/%.c,$(BUILD)/%.elf,$(DISK_SRC))
 
 # Objects
+LIB_COMMON_SRC  := $(filter-out $(FS_DIR)/% $(CRT_DIR)/%, $(call rwildcard,$(LIB_DIR),*.c))
 LIB_COMMON_OBJS := $(patsubst $(LIB_DIR)/%.c,$(BUILD)/lib/%.o,$(LIB_COMMON_SRC))
 FS_OBJS         := $(patsubst $(FS_DIR)/%.c,$(BUILD)/lib/fs/%.o,$(FS_SRC))
 CRT0_OBJ        := $(BUILD)/crt0.o
 BUNDLE          := $(BUILD)/bundle.bin
 
+CRT_OBJS := $(patsubst %.c,$(BUILD)/%.o,$(wildcard $(CRT_DIR)/*.c))
+APP_ELFS := $(patsubst %.c,$(BUILD)/%.elf,$(wildcard apps/*.c))
+APP_INC  := -nostdinc -isystem $(shell $(CC) -print-file-name=include) -Iinclude 
+
 # Allow build/<core-program>.o to find core/<core-program>.c
 vpath %.c $(CORE_DIR) $(DISK_PROG_DIR)
 
-all: $(BUNDLE) $(DISK_ELFS)
+all: $(BUNDLE) $(DISK_ELFS) $(APP_ELFS)
 
 $(BUILD)/mkbundle: ../tools/mkbundle.c
 	@mkdir -p $(BUILD)
@@ -62,6 +68,13 @@ $(BUILD)/fsd.elf: $(BUILD)/fsd.o $(LIB_COMMON_OBJS) $(FS_OBJS) $(CRT0_OBJ) linke
 # term additionally links the embedded font
 $(BUILD)/term.elf: $(BUILD)/term.o $(BUILD)/font.o $(LIB_COMMON_OBJS) $(CRT0_OBJ) linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(BUILD)/term.o $(BUILD)/font.o $(LIB_COMMON_OBJS) $(CRT0_OBJ)
+
+$(BUILD)/apps/%.o: apps/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(filter-out -I.,$(CFLAGS)) $(APP_INC) -c $< -o $@
+
+$(BUILD)/apps/%.elf: $(BUILD)/apps/%.o $(CRT_OBJS) $(LIB_COMMON_OBJS) $(CRT0_OBJ) linker.ld
+	$(LD) $(LDFLAGS) -o $@ $< $(CRT_OBJS) $(LIB_COMMON_OBJS) $(CRT0_OBJ) 
 
 $(BUNDLE): $(BUILD)/mkbundle $(CORE_PROGRAMS:%=$(BUILD)/%.elf)
 	$(BUILD)/mkbundle $@ $(foreach p,$(CORE_PROGRAMS),$(p)=$(BUILD)/$(p).elf)
