@@ -1,11 +1,14 @@
 #include "../gonj_ipc.h"
 #include "../lib/proto/term.h"
 #include "../lib/proto/fs.h"
+#include "../lib/proc/load.h"
+#include "../lib/proc/elf.h"
 #include <stdarg.h>
 
 // Handles: 0 terminal server (send side), 1 file system server (send side).
-#define H_TERM 0
-#define H_FS   1
+#define H_TERM    0
+#define H_FS      1
+#define H_SPAWNER 2
 #define BUF_BYTES 65536
 #define LINE_MAX  256
 #define ARGS_MAX  8
@@ -18,6 +21,8 @@ static int      g_quit;
 static char     g_out[1024];
 static size_t   g_outn;
 static char*    g_tbuf;                     // mailbox shared with the terminal server
+static int      g_tshm;
+static int      g_events;
 
 static void flush(void) {
     if (g_outn && g_tbuf) {
@@ -217,6 +222,36 @@ static void cmd_uptime(int argc, char** argv) {
     emitf("up %llu.%03llu s\n", (unsigned long long)(ms / 1000), (unsigned long long)(ms % 1000));
 }
 
+static void cmd_run(int argc, char** argv) {
+    if (argc < 2) { emits("usage: run <file.elf>\n"); return; }
+    uint64_t size;
+    uint8_t* image = fs_load(H_FS, g_shared, argv[1], &size);
+    if (!image) { emits(g_shared); return; }
+
+    const char* name = argv[1];
+    for (const char* s = argv[1]; *s; s++) if (*s == '/' || *s == ':') name = s + 1;
+    char shortName[16];
+    str_copy(shortName, name, sizeof(shortName));
+
+    flush();
+    uint32_t caps[1] = { H_TERM };
+    const char* why = NULL;
+    int64_t proc = elf_spawn(H_SPAWNER, shortName, image, size, 0, caps, 1, &why);
+    free(image);
+    if (proc < 0) { emitf("run: %s (%lld)\n", why, (long long) proc); return; }
+
+    // wait for it to exit
+    if (gonj_watch((int) proc, g_events, 1) == 0) {
+        gonj_msg ev;
+        gonj_recv(g_events, &ev);
+    }
+    gonj_close((int) proc);
+
+    // the child registered its own buffer with the terminal: take it back
+    gonj_msg m = { .label = TERM_SETBUF, .data = { 4096 }, .handle = (uint32_t) g_tshm };
+    gonj_call(H_TERM, &m);
+}
+
 typedef struct {
     const char* name;
     void (*fn)(int argc, char** argv);
@@ -236,6 +271,7 @@ static const Command g_commands[] = {
     {"hexdump", cmd_hexdump, "hexdump <file> [offset]   (256 bytes)"},
     {"echo",    cmd_echo,    "echo [text]"},
     {"uptime",  cmd_uptime,  "time since the scheduler started"},
+    {"run",     cmd_run,     "run <file.elf>"},
 };
 #define COMMAND_COUNT (sizeof(g_commands) / sizeof(g_commands[0]))
 
@@ -287,10 +323,11 @@ static void read_line(char* line) {
 
 int gonj_main(uint64_t arg) {
     (void) arg;
-    int tshm = (int) gonj_shm_create(4096);
-    g_tbuf = gonj_shm_map(tshm);
-    if (tshm < 0 || !g_tbuf) { gonj_log("shell: no shared memory"); return 1; }
-    gonj_msg tm = { .label = TERM_SETBUF, .data = { 4096 }, .handle = (uint32_t) tshm };
+    g_tshm = (int) gonj_shm_create(4096);
+    g_tbuf = gonj_shm_map(g_tshm);
+    g_events = (int) gonj_ep_create();
+    if (g_tshm < 0 || !g_tbuf) { gonj_log("shell: no shared memory"); return 1; }
+    gonj_msg tm = { .label = TERM_SETBUF, .data = { 4096 }, .handle = (uint32_t) g_tshm };
     if (gonj_call(H_TERM, &tm) < 0 || tm.data[0] != TERM_OK) { gonj_log("shell: terminal unavailable"); return 1; }
     gonj_msg im = { .label = TERM_INFO, .handle = HANDLE_NONE };
     if (gonj_call(H_TERM, &im) >= 0 && im.data[0] == TERM_OK && im.data[1]) {

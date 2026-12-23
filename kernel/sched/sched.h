@@ -24,6 +24,7 @@ typedef struct Process {
     uint64_t      watchBits;
     uint64_t      dmaPages;
     ShmMap        shm[SHM_MAPS];
+    uint64_t      imagePages;
 } Process;
 
 typedef struct Thread {
@@ -71,5 +72,7 @@ Process* Proc_SpawnFlat(const char* name, const void* image, uint64_t len);
 // Loads a static ELF into a new address space and starts one thread at its entry point.
 // `arg` arrives in RDI. Returns NULL (and logs the reason) on failure.
 Process* Proc_SpawnElf(const char* name, const void* image, uint64_t size, uint64_t arg);
+Process* Proc_CreateSuspended(const char* name);
+bool     Proc_Start(uint32_t pid, uint64_t entry, uint64_t arg);
 
 #endif // !SCHED_HEADER

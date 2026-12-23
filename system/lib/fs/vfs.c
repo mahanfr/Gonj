@@ -42,7 +42,7 @@ VFSStatus VFS_Mount(BlockDev* dev, const char* name) {
     if (!EXFAT_Mount(dev, &fs) && !FAT_Mount(dev, &fs)) return VFS_ERR_NO_FS;
 
     slot->used = true;
-    strcpy(slot->name, name, sizeof(slot->name));
+    str_copy(slot->name, name, sizeof(slot->name));
     slot->fs = fs;
     return VFS_OK;
 }
@@ -104,10 +104,10 @@ bool VFS_Normalize(const char* cwd, const char* path, char* out, size_t cap) {
             rest = path;
         } else {
             if (strlen(base) + 1 + strlen(path) >= sizeof(work)) return false;
-            strcpy(work, base, sizeof(work));
+            str_copy(work, base, sizeof(work));
             size_t n = strlen(work);
             work[n++] = '/';
-            strcpy(work + n, path, sizeof(work) - n);
+            str_copy(work + n, path, sizeof(work) - n);
             rest = work;
         }
     }

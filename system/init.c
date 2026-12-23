@@ -1,12 +1,17 @@
 #include "gonj.h"
 #include "gonj_ipc.h"
 #include "lib/bootinfo.h"
+#include "lib/proc/load.h"
+#include "lib/proc/elf.h"
+#include "lib/proto/fs.h"
 #include <stdint.h>
 
 #define SPAWNER 0
 #define MMIO    1
 #define DMA     5
 #define FB      6
+#define SHELL_PATH "sata0:/bin/shell.elf"
+#define BOX_BYTES  65536
 
 // init wires the system together; it is the only process that holds the root capabilities.
 //   term  gets: the framebuffer, the receive side of the terminal endpoint.
@@ -25,6 +30,27 @@ static void spawn(const char* name, uint64_t arg, const uint32_t* caps, int n) {
     int64_t r = gonj_spawn_caps(SPAWNER, name, arg, caps, (uint64_t) n);
     gonj_logf("init: %s -> %lld", name, (long long) r);
     for (int i = 0; i < n; i++) gonj_close((int) caps[i]);
+}
+
+// Everything after the boot programs is loaded from disk.
+static void start_shell(const uint32_t* caps, int n) {
+    int fsEp = (int) caps[1];
+    int shm = (int) gonj_shm_create(BOX_BYTES);
+    char* box = gonj_shm_map(shm);
+    if (!box) { gonj_log("init: no shared memory"); return; }
+
+    gonj_msg m = { .label = FS_SETBUF, .data = { BOX_BYTES }, .handle = (uint32_t) shm };
+    if (gonj_call(fsEp, &m) < 0 || m.data[0] != FS_OK) { gonj_log("init: fsd unavailable"); return; }
+
+    uint64_t size;
+    uint8_t* image = fs_load(fsEp, box, SHELL_PATH, &size);
+    if (!image) { gonj_logf("init: %s", box); return; }
+
+    const char* why = NULL;
+    int64_t r = elf_spawn(SPAWNER, "shell", image, size, 0, caps, (uint64_t) n, &why);
+    free(image);
+    if (r < 0) gonj_logf("init: shell: %s (%lld)", why, (long long) r);
+    else       gonj_close((int) r);
 }
 
 int gonj_main(uint64_t arg) {
@@ -49,13 +75,14 @@ int gonj_main(uint64_t arg) {
                         (uint32_t) must_dup(fsEp, R_RECV | R_DUP, "fs recv") };
     spawn("fsd", 0, fsd, 2);
 
-    uint32_t shell[2] = { (uint32_t) must_dup(term, R_SEND | R_DUP, "term send"),
-                          (uint32_t) must_dup(fsEp, R_SEND | R_DUP, "fs send") };
-    spawn("shell", 0, shell, 2);
+    uint32_t shell[3] = { must_dup(term, R_SEND | R_DUP, "term send"),
+                          must_dup(fsEp, R_SEND | R_DUP, "fs send"),
+                          must_dup(SPAWNER, R_SPAWN | R_DUP, "spawner") };
 
-    // from here on a dead server is visible to its clients as an error, not a hang
     gonj_close(blk);
     gonj_close(fsEp);
     gonj_close(term);
+
+    start_shell(shell, 3);
     return 0;
 }

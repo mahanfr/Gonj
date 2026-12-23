@@ -9,7 +9,7 @@ BlockDev* Block_Add(const char* name, uint32_t sectorSize, uint64_t sectorCount,
     if (g_count >= BLOCK_MAX) return NULL;
     BlockDev* d = &g_devs[g_count++];
     memset(d, 0, sizeof(*d));
-    strcpy(d->name, name, BLOCK_NAME_MAX);
+    str_copy(d->name, name, BLOCK_NAME_MAX);
     d->sectorSize  = sectorSize;
     d->sectorCount = sectorCount;
     d->read        = read;

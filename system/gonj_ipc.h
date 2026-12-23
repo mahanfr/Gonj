@@ -6,6 +6,9 @@
 #define HANDLE_NONE 0xFFFFFFFFu
 #define MSG_NOTIFY  (~0ULL)
 
+#define MAP_WRITE 1
+#define MAP_EXEC  2
+
 #define R_SEND  (1u << 0)
 #define R_RECV  (1u << 1)
 #define R_DUP   (1u << 2)
@@ -34,6 +37,9 @@ int64_t gonj_close(int h);
 int64_t gonj_dup(int h, uint32_t rights);
 int64_t gonj_kill(int proc);
 int64_t gonj_watch(int proc, int ep, uint64_t bits);
+int64_t gonj_proc_create(int spawner, const char* name);
+int64_t gonj_proc_load(int proc, uint64_t va, uint64_t memsz, const void* src, uint64_t filesz, uint32_t flags);
+int64_t gonj_proc_start(int proc, uint64_t entry, uint64_t arg, const uint32_t* caps, uint64_t n);
 
 // (all return >= 0 on success, negative on error)
 // Handles given to init by the kernel: 0 spawner, 1 MMIO, 2 I/O ports, 3 GSIs, 4 MSI pool, 5 DMA.

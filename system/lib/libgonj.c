@@ -77,7 +77,7 @@ int strcasecmp(const char* a, const char* b) {
     return (unsigned char) strlower(*a) - (unsigned char) strlower(*b);
 }
 
-void strcpy(char* dst, const char* src, size_t cap) {
+void str_copy(char* dst, const char* src, size_t cap) {
     size_t i = 0;
     if (cap == 0) return;
     for (; i + 1 < cap && src[i]; i++) dst[i] = src[i];

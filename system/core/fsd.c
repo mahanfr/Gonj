@@ -154,7 +154,7 @@ static int64_t OpCd(const char* arg) {
     FsNode node;
     if (!VFS_Lookup(abs, &fs, &node)) { out("cd: '%s': no such directory\n", arg); return FS_E_FAIL; }
     if (!node.isDir) { out("cd: '%s': not a directory\n", arg); return FS_E_FAIL; }
-    strcpy(g_cwd, abs, sizeof(g_cwd));
+    str_copy(g_cwd, abs, sizeof(g_cwd));
     return FS_OK;
 }
 

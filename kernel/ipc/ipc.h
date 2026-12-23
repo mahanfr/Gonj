@@ -26,6 +26,13 @@
 #define SYS_KILL       17
 // (proc, ep, bits) [notify ep when proc dies]
 #define SYS_WATCH      18
+// (spawner, name, nameLen) -> process handle, not running yet
+#define SYS_PROC_CREATE 33
+// (proc, vaddr, memsz, src, filesz, flags: 1 write, 2 exec)
+#define SYS_PROC_LOAD   34
+// (proc, entry, arg, handles*, count)
+#define SYS_PROC_START  35
+
 
 #define E_BADH    (-1)
 #define E_RIGHTS  (-2)

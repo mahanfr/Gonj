@@ -6,17 +6,19 @@ LDFLAGS = -T linker.ld -static -nostdlib -z max-page-size=0x1000 -z noexecstack
 
 rwildcard = $(foreach d,$(wildcard $(1:=/*)),$(call rwildcard,$d,$2) $(filter $(subst *,%,$2),$d))
 
-BUILD     := build
-CORE_DIR  := core
-LIB_DIR   := lib
-FS_DIR    := lib/fs
+BUILD          := build
+CORE_DIR       := core
+LIB_DIR        := lib
+FS_DIR         := lib/fs
+DISK_PROG_DIR  := programs
 
 # Sources
 LIB_COMMON_SRC := $(filter-out $(FS_DIR)/%, $(call rwildcard,$(LIB_DIR),*.c))
 FS_SRC         := $(call rwildcard,$(FS_DIR),*.c)
-CORE_SRC       := $(call rwildcard,$(CORE_DIR),*.c)
-PROG_SRC       := init.c $(CORE_SRC)
-PROGRAMS       := $(basename $(notdir $(PROG_SRC)))
+CORE_SRC       := init.c $(call rwildcard,$(CORE_DIR),*.c)
+CORE_PROGRAMS  := $(basename $(notdir $(CORE_SRC)))
+DISK_SRC       := $(call rwildcard,$(DISK_PROG_DIR),*.c)
+DISK_ELFS      := $(patsubst $(DISK_PROG_DIR)/%.c,$(BUILD)/%.elf,$(DISK_SRC))
 
 # Objects
 LIB_COMMON_OBJS := $(patsubst $(LIB_DIR)/%.c,$(BUILD)/lib/%.o,$(LIB_COMMON_SRC))
@@ -25,9 +27,9 @@ CRT0_OBJ        := $(BUILD)/crt0.o
 BUNDLE          := $(BUILD)/bundle.bin
 
 # Allow build/<core-program>.o to find core/<core-program>.c
-vpath %.c $(CORE_DIR)
+vpath %.c $(CORE_DIR) $(DISK_PROG_DIR)
 
-all: $(BUNDLE)
+all: $(BUNDLE) $(DISK_ELFS)
 
 $(BUILD)/mkbundle: ../tools/mkbundle.c
 	@mkdir -p $(BUILD)
@@ -61,8 +63,8 @@ $(BUILD)/fsd.elf: $(BUILD)/fsd.o $(LIB_COMMON_OBJS) $(FS_OBJS) $(CRT0_OBJ) linke
 $(BUILD)/term.elf: $(BUILD)/term.o $(BUILD)/font.o $(LIB_COMMON_OBJS) $(CRT0_OBJ) linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(BUILD)/term.o $(BUILD)/font.o $(LIB_COMMON_OBJS) $(CRT0_OBJ)
 
-$(BUNDLE): $(BUILD)/mkbundle $(PROGRAMS:%=$(BUILD)/%.elf)
-	$(BUILD)/mkbundle $@ $(foreach p,$(PROGRAMS),$(p)=$(BUILD)/$(p).elf)
+$(BUNDLE): $(BUILD)/mkbundle $(CORE_PROGRAMS:%=$(BUILD)/%.elf)
+	$(BUILD)/mkbundle $@ $(foreach p,$(CORE_PROGRAMS),$(p)=$(BUILD)/$(p).elf)
 
 clean:
 	rm -rf $(BUILD)

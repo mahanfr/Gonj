@@ -5,11 +5,14 @@
 #include "../memory.h"
 #include "../memory/heap.h"
 #include "../paging/address_space.h"
+#include "../paging/page_table_manager.h"
+#include "../proc/uservm.h"
 #include "hw.h"
 #include "shm.h"
 
 // The kernel is non-preemptible on one CPU and syscalls run with IF=0, so nothing here
 // needs a lock. SMP will need one.
+#define PROC_MAX_IMAGE_PAGES 4096
 
 struct Endpoint {
     // all capabilities and kernel references
@@ -57,6 +60,8 @@ static void CapRef(const Cap* c) {
 static void CapDrop(Cap* c) {
     Cap old = *c;
     MEM_Set(c, 0, sizeof(*c));
+    // R_USE on a process = "still being loaded". Dropping it destroys the half-built process.
+    if (old.type == CAP_PROCESS && (old.rights & R_USE)) { Sched_KillProcess(old.id); return; }
 
     if (old.type == CAP_REPLY) {
         // closed without answering (or the server died): don't leave the caller hanging
@@ -289,6 +294,85 @@ static int64_t DoWatch(Process* p, uint64_t ph, uint64_t eh, uint64_t bits) {
     return 0;
 }
 
+static Process* LoadTarget(Process* p, uint64_t h, Cap** cap, int64_t* err) {
+    *cap = CapGet(p, h, CAP_PROCESS, R_USE, err);
+    if (!*cap) return NULL;
+    Process* child = Sched_FindProcess((*cap)->id);
+    if (!child) *err = E_DEAD;
+    return child;
+}
+
+static int64_t DoProcCreate(Process* p, TrapFrame* tf) {
+    int64_t err;
+    if (!CapGet(p, tf->rdi, CAP_SPAWNER, R_SPAWN, &err)) return err;
+    uint64_t len = tf->rdx;
+    if (len == 0 || len > 31) return E_INVAL;
+    if (!HasFreeSlot(p)) return E_NOMEM;
+
+    char name[32];
+    if (!AS_CopyFromUser(p->as, tf->rsi, name, len)) return E_INVAL;
+    name[len] = 0;
+    Process* child = Proc_CreateSuspended(name);
+    if (!child) return E_NOMEM;
+    // no R_DUP until started, so there is exactly one handle to a half-built process
+    Cap c = { .type = CAP_PROCESS, .rights = R_KILL | R_WATCH | R_USE, .id = child->pid };
+    return CapInstall(p, c);
+}
+
+static int64_t DoProcLoad(Process* p, TrapFrame* tf) {
+    int64_t err;
+    Cap* c;
+    Process* child = LoadTarget(p, tf->rdi, &c, &err);
+    if (!child) return err;
+
+    uint64_t va = tf->rsi, memsz = tf->rdx, src = tf->r10, filesz = tf->r8;
+    uint32_t flags = (uint32_t) tf->r9 & (VMM_WRITE | VMM_EXEC);
+    if (flags == (VMM_WRITE | VMM_EXEC)) return E_INVAL;
+    if (memsz == 0 || filesz > memsz || (va & (MEM_FRAME_SIZE - 1))) return E_INVAL;
+    if (va < UVM_IMAGE_BASE || va >= UVM_IMAGE_END || memsz > UVM_IMAGE_END - va) return E_INVAL;
+
+    uint64_t pages = (memsz + MEM_FRAME_SIZE - 1) / MEM_FRAME_SIZE;
+    if (child->imagePages + pages > PROC_MAX_IMAGE_PAGES) return E_NOMEM;
+    if (!AS_AllocPages(child->as, va, pages, flags)) return E_NOMEM;
+    child->imagePages += pages;
+
+    // write through the identity map, so read-only and code pages work too
+    for (uint64_t done = 0; done < filesz; ) {
+        uint64_t n = filesz - done < MEM_FRAME_SIZE ? filesz - done : MEM_FRAME_SIZE;
+        uint64_t phys;
+        if (!PTM_GetPhysicalIn(child->as->pml4, (void*)(va + done), &phys)) return E_INVAL;
+        if (!AS_CopyFromUser(p->as, src + done, (void*) phys, n)) return E_INVAL;
+        done += n;
+    }
+    return 0;
+}
+
+static int64_t DoProcStart(Process* p, TrapFrame* tf) {
+    int64_t err;
+    Cap* c;
+    Process* child = LoadTarget(p, tf->rdi, &c, &err);
+    if (!child) return err;
+
+    uint64_t entry = tf->rsi, arg = tf->rdx, list = tf->r10, count = tf->r8;
+    // a non-canonical RIP would fault inside the kernel's iretq
+    if (entry < UVM_IMAGE_BASE || entry >= UVM_IMAGE_END || count > CAP_SLOTS) return E_INVAL;
+
+    uint32_t handles[CAP_SLOTS];
+    if (count && !AS_CopyFromUser(p->as, list, handles, count * sizeof(uint32_t))) return E_INVAL;
+    for (uint64_t i = 0; i < count; i++) {
+        uint32_t h = handles[i];
+        if (h >= CAP_SLOTS || p->caps[h].type == CAP_NONE) return E_BADH;
+        if (!(p->caps[h].rights & R_DUP)) return E_RIGHTS;
+    }
+    for (uint64_t i = 0; i < count; i++) {
+        child->caps[i] = p->caps[handles[i]];
+        CapRef(&child->caps[i]);
+    }
+    if (!Proc_Start(child->pid, entry, arg)) return E_DEAD;
+    c->rights = R_KILL | R_WATCH | R_DUP;
+    return 0;
+}
+
 Cap* Ipc_CapGet(Process* p, uint64_t h, CapType t, uint8_t r, int64_t* e) {
     return CapGet(p, h, t, r, e);
 }
@@ -335,7 +419,9 @@ int64_t Ipc_Syscall(TrapFrame* tf) {
     case SYS_RECV:  return DoRecv(t, tf->rdi, tf->rsi);
     case SYS_REPLY: return DoReply(t, tf->rdi, tf->rsi);
     case SYS_WATCH: return DoWatch(p, tf->rdi, tf->rsi, tf->rdx);
-
+    case SYS_PROC_CREATE: return DoProcCreate(p, tf);
+    case SYS_PROC_LOAD:   return DoProcLoad(p, tf);
+    case SYS_PROC_START:  return DoProcStart(p, tf);
     case SYS_EP_CREATE: {
         if (!HasFreeSlot(p)) return E_NOMEM;
         Endpoint* ep = MEM_Malloc(sizeof(Endpoint));

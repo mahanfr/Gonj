@@ -313,6 +313,30 @@ Process* Proc_SpawnElf(const char* name, const void* image, uint64_t size, uint6
     return p;
 }
 
+Process* Proc_CreateSuspended(const char* name) {
+    Process* p = NewProcess(name);
+    if (!p) return NULL;
+    Thread* t = NULL;
+    if (AS_AllocPages(p->as, UVM_STACK_TOP - UVM_STACK_PAGES * MEM_FRAME_SIZE, UVM_STACK_PAGES, VMM_WRITE))
+        t = Thread_CreateUser(p, 0, UVM_STACK_TOP, 0);
+    if (!t) { DestroyProcess(p); return NULL; }
+    t->state = T_BLOCKED;
+    return p;
+}
+
+bool Proc_Start(uint32_t pid, uint64_t entry, uint64_t arg) {
+    for (uint32_t i = 0; i < MAX_THREADS; i++) {
+        Thread* t = g_threads[i];
+        if (!t || !t->proc || t->proc->pid != pid || t->state != T_BLOCKED) continue;
+        TrapFrame* tf = (TrapFrame*)(t->kstackTop - sizeof(TrapFrame));
+        tf->rip = entry;
+        tf->rdi = arg;
+        t->state = T_READY;
+        return true;
+    }
+    return false;
+}
+
 void Sched_Reap(void) {
     if (!g_ready) return;
     uint64_t f = SaveFlagsAndCli();

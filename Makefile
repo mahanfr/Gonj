@@ -57,11 +57,13 @@ bundle: base-img build system
 	$(MKFS) $(TARGET)
 	mmd -i $(TARGET) ::/EFI
 	mmd -i $(TARGET) ::/EFI/BOOT
+	mmd -i $(TARGET) ::/bin
 	mcopy -i $(TARGET) ./bootloader/build/bootx64.efi ::/EFI/BOOT
 	mcopy -i $(TARGET) ./bootloader/startup.nsh ::
 	mcopy -i $(TARGET) $(BUILD_DIR)/gonj.elf ::
 	mcopy -i $(TARGET) $(ASSETS) ::
 	mcopy -i $(TARGET) system/build/bundle.bin ::
+	mcopy -i $(TARGET) system/build/shell.elf system/build/hello.elf ::/bin
 	@ echo DONE. CREATED $(TARGET)
 
 run: bundle
