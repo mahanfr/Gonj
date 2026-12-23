@@ -13,6 +13,8 @@
 #define BUF_BYTES 65536
 #define LINE_MAX  256
 #define ARGS_MAX  8
+#define EV_EXIT   1
+#define EV_BREAK  2
 
 static char*    g_shared;                   // mailbox shared with the file system server
 static uint64_t g_len;                      // length of the last answer
@@ -50,6 +52,7 @@ static int getkey(void) {
         if (r < 0) { gonj_sleep(100); continue; }                      // terminal is gone
         if (m.data[0] != TERM_OK || !(m.data[1] & KEY_VALID)) continue;
         uint64_t k = m.data[1];
+        if ((k & KEYMOD_CTRL) && (((k >> 8) & 0xFF) == 'c')) return 3;
         if (k & (KEYMOD_CTRL | KEYMOD_ALT | KEYMOD_GUI)) continue;
         return (int)((k >> 8) & 0xFF);
     }
@@ -64,6 +67,7 @@ static void more(void) {
     for (size_t i = 0; i < sizeof(msg) - 1; i++) raw('\b');
     flush();
     if (k == 'q' || k == 'Q') g_quit = 1;
+    if (k == 'q' || k == 'Q' || k == 3) g_quit = 1;
     g_row = 0;
 }
 
@@ -281,6 +285,7 @@ static void read_line(char* line) {
     size_t n = 0;
     for (;;) {
         int c = getkey();
+        if (c == 3) { rawstr("^C\n"); flush(); line[0] = 0; return; }
         if (c == '\n') { raw('\n'); flush(); line[n] = 0; return; }
         if (c == '\b') { if (n) { n--; raw('\b'); flush(); } continue; }
         if (c == '\t') c = ' ';
@@ -289,6 +294,28 @@ static void read_line(char* line) {
         raw((char) c);
         flush();
     }
+}
+
+static void wait_program(int proc) {
+    // a fresh endpoint each time, so a late Ctrl+C can't kill the next program
+    int ev = (int) gonj_ep_create();
+    if (ev < 0) return;
+    gonj_msg m = { .label = TERM_SETINTR, .data = { EV_BREAK },
+                   .handle = (uint32_t) gonj_dup(ev, R_SEND | R_DUP) };
+    uint32_t sent = m.handle;
+    gonj_call(H_TERM, &m);
+    gonj_close((int) sent);
+
+    if (gonj_watch(proc, ev, EV_EXIT) == 0) {
+        gonj_msg n;
+        while (gonj_recv(ev, &n) >= 0) {
+            if (n.data[0] & EV_BREAK) gonj_kill(proc);
+            if (n.data[0] & EV_EXIT) break;
+        }
+    }
+    m = (gonj_msg){ .label = TERM_SETINTR, .handle = HANDLE_NONE };
+    gonj_call(H_TERM, &m);
+    gonj_close(ev);
 }
 
 static int run_program(int argc, char** argv) {
@@ -326,10 +353,8 @@ static int run_program(int argc, char** argv) {
                                    0, caps, 3, &why);
     free(image);
     if (proc < 0) { emitf("%s: %s\n", cmd, why); return 1; }
-    if (gonj_watch((int) proc, g_events, 1) == 0) {
-        gonj_msg ev;
-        gonj_recv(g_events, &ev);
-    }
+
+    wait_program((int) proc);
     gonj_close((int) proc);
     return 1;
 }

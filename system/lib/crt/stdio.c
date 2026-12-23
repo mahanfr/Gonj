@@ -2,6 +2,7 @@
 #include "../../gonj_ipc.h"
 #include "../proto/io.h"
 #include "../proto/process.h"
+#include "stdlib.h"
 
 extern const ProcessParams* __params;
 FILE __std[3] = { {0}, {1}, {2} };
@@ -72,6 +73,7 @@ static int read_char(void) {
         gonj_msg m = { .label = IO_READ, .data = { IO_CHUNK }, .handle = HANDLE_NONE };
         if (gonj_call(h, &m) < 0) return EOF;
         int64_t n = (int64_t) m.data[0];
+        if (n == IO_INTERRUPTED) exit(130);
         if (n <= 0 || n > IO_CHUNK) return EOF;
         memcpy(buf, &m.data[1], (size_t) n);
         len = (size_t) n;

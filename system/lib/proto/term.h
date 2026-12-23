@@ -17,6 +17,7 @@
 #define TERM_READKEY 3
 #define TERM_INFO    4
 #define TERM_KEY     5
+#define TERM_SETINTR 6
 
 #define TERM_OK       0
 #define TERM_E_ARG   (-1)

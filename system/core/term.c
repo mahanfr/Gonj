@@ -35,6 +35,10 @@ static uint32_t g_lineLen, g_linePos, g_want;
 static bool     g_lineDone;
 static int      g_lineReader = -1;
 
+// endpoint handle, -1 = nobody listening
+static int      g_intr = -1;
+static uint64_t g_intrBits;
+
 static void fill_screen(uint32_t color) {
     for (uint32_t y = 0; y < g_height; y++) {
         volatile uint32_t* row = g_fb + (uint64_t) y * g_pitch;
@@ -88,6 +92,22 @@ static void reply(int handle, gonj_msg* r, int64_t status, uint64_t value) {
     r->data[0] = (uint64_t) status;
     r->data[1] = value;
     gonj_reply(handle, r);
+}
+
+static void interrupt(void) {
+    // drop type-ahead
+    g_keyHead = g_keyTail = 0;
+    g_lineLen = g_linePos = 0;
+    g_lineDone = false;
+    put_byte('^'); put_byte('C'); put_byte('\n');
+    // first, so the shell can kill
+    gonj_notify(g_intr, g_intrBits);
+    // don't leave a reader behind
+    if (g_lineReader >= 0) {
+        gonj_msg r = { .label = IO_READ };
+        reply(g_lineReader, &r, IO_INTERRUPTED, 0);
+        g_lineReader = -1;
+    }
 }
 
 static void send_line(void) {
@@ -148,6 +168,12 @@ int gonj_main(uint64_t arg) {
 
         switch (m.label) {
         case TERM_KEY:
+            if (g_intr >= 0 && pendingReader < 0 && (m.data[0] & KEYMOD_CTRL) &&
+                ((m.data[0] >> 8) & 0xFF) == 'c') {
+                interrupt();
+                if (rh >= 0) reply(rh, &r, TERM_OK, 0);
+                break;
+            }
             if (g_keyHead - g_keyTail < KEY_QUEUE) g_keys[g_keyHead++ % KEY_QUEUE] = (uint32_t) m.data[0];
             if (g_lineReader >= 0) feed_line();
             if (pendingReader >= 0 && g_keyHead != g_keyTail) {
@@ -196,6 +222,13 @@ int gonj_main(uint64_t arg) {
 
         case TERM_INFO:
             if (rh >= 0) reply(rh, &r, TERM_OK, ((uint64_t)(g_width / CELL_W - 1) << 16) | (g_height / CELL_H - 3));
+            break;
+
+        case TERM_SETINTR:
+            if (g_intr >= 0) gonj_close(g_intr);
+            g_intr = m.handle == HANDLE_NONE ? -1 : (int) m.handle;
+            g_intrBits = m.data[0];
+            if (rh >= 0) reply(rh, &r, TERM_OK, 0);
             break;
 
         case IO_WRITE: {

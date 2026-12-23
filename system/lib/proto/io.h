@@ -10,5 +10,6 @@
 #define IO_WRITE 16
 #define IO_READ  17
 #define IO_CHUNK 24
+#define IO_INTERRUPTED (-2)
 
 #endif
