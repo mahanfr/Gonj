@@ -73,7 +73,8 @@ run: bundle
     -drive file=$(TARGET) \
 	-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
 	-monitor telnet:127.0.0.1:5555,server,nowait \
-    -nic user,model=e1000 -m 256M -k en-us \
+    -m 256M -k en-us \
+	-netdev user,id=n0 -device e1000,netdev=n0 -object filter-dump,id=f0,netdev=n0,file=net.pcap \
 	-vga std -display sdl \
 	-serial stdio -d guest_errors
 

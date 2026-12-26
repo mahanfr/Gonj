@@ -58,20 +58,22 @@ int gonj_main(uint64_t arg) {
     int blk  = (int) gonj_ep_create();
     int fsEp = (int) gonj_ep_create();
     int term = (int) gonj_ep_create();
-    if (blk < 0 || fsEp < 0 || term < 0) { gonj_log("init: ep_create failed"); return 1; }
+    int net  = (int) gonj_ep_create();
+    if (blk < 0 || fsEp < 0 || term < 0 || net < 0) { gonj_log("init: ep_create failed"); return 1; }
 
     uint32_t termCaps[2] = { (uint32_t) must_dup(FB, R_USE | R_DUP, "framebuffer"),
                              (uint32_t) must_dup(term, R_RECV | R_DUP, "term recv") };
     spawn("term", (uint64_t) bi->width | ((uint64_t) bi->height << 16) | ((uint64_t) bi->pitch << 32), termCaps, 2);
 
-    uint32_t pci[5] = { (uint32_t) must_dup(SPAWNER, R_SPAWN | R_DUP, "spawner"),
-                        (uint32_t) must_dup(MMIO, R_USE | R_DUP, "mmio"),
-                        (uint32_t) must_dup(DMA, R_USE | R_DUP, "dma"),
-                        (uint32_t) must_dup(blk, R_RECV | R_DUP, "block recv"),
-                        (uint32_t) must_dup(term, R_SEND | R_DUP, "term send") };
+    uint32_t pci[6] = { (uint32_t) must_dup(SPAWNER, R_SPAWN | R_DUP, "spawner"),
+                        (uint32_t) must_dup(MMIO, R_USE  | R_DUP, "mmio"),
+                        (uint32_t) must_dup(DMA,  R_USE  | R_DUP, "dma"),
+                        (uint32_t) must_dup(blk,  R_RECV | R_DUP, "block recv"),
+                        (uint32_t) must_dup(term, R_SEND | R_DUP, "term send"),
+                        (uint32_t) must_dup(net,  R_SEND | R_DUP, "net recv")};
     spawn("pci", bi->ecam, pci, 5);
 
-    uint32_t fsd[2] = { (uint32_t) must_dup(blk, R_SEND | R_DUP, "block send"),
+    uint32_t fsd[2] = { (uint32_t) must_dup(blk,  R_SEND | R_DUP, "block send"),
                         (uint32_t) must_dup(fsEp, R_RECV | R_DUP, "fs recv") };
     spawn("fsd", 0, fsd, 2);
 

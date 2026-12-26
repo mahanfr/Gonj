@@ -36,5 +36,6 @@ int gonj_main(uint64_t arg) {
     memcpy(line, __params->cmdline, sizeof(line) - 1);
     int argc = split(line, argv, MAX_ARGS);
     argv[argc] = NULL;
-    return main(argc, argv);            // gonj_start passes this to gonj_exit
+    // gonj_start passes this to gonj_exit
+    return main(argc, argv);
 }
