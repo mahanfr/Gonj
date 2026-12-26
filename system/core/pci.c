@@ -12,6 +12,7 @@
 #define H_DMA     2
 #define H_BLOCK   3
 #define H_TERM    4
+#define H_NETD    5
 
 static uint32_t rd32(volatile uint8_t* cfg, uint32_t off) { return *(volatile uint32_t*)(cfg + off); }
 static void     wr32(volatile uint8_t* cfg, uint32_t off, uint32_t v) { *(volatile uint32_t*)(cfg + off) = v; }
@@ -20,7 +21,7 @@ static void     wr32(volatile uint8_t* cfg, uint32_t off, uint32_t v) { *(volati
 static int read_bar(volatile uint8_t* cfg, uint32_t index, uint64_t* base, uint64_t* size) {
     uint32_t off = 0x10 + 4 * index;
     uint32_t lo = rd32(cfg, off);
-    if (lo & 1) return 0;                                   // I/O BAR
+    if (lo & 1) return 0;
     int is64 = ((lo >> 1) & 3) == 2;
     uint32_t hi = is64 ? rd32(cfg, off + 4) : 0;
     *base = (lo & 0xFFFFFFF0u) | ((uint64_t) hi << 32);
@@ -76,7 +77,7 @@ int gonj_main(uint64_t ecamPhys) {
     volatile uint8_t* ecam = gonj_mmio_map(H_MMIO, ecamPhys, 1 << 20);
     if (!ecam) { gonj_log("pci: cannot map config space"); return 1; }
 
-    int ahci = 0, xhci = 0;
+    int ahci = 0, xhci = 0, netd = 0;
     for (uint32_t dev = 0; dev < 32; dev++) {
         for (uint32_t fn = 0; fn < 8; fn++) {
             volatile uint8_t* cfg = ecam + (dev << 15) + (fn << 12);
@@ -85,12 +86,14 @@ int gonj_main(uint64_t ecamPhys) {
             // class, subclass, prog-if
             uint32_t cls = rd32(cfg, 8) >> 8;
             if (cls == 0x010601 && !ahci) ahci = start_driver("ahci", ecamPhys, dev, fn, cfg, 5, H_BLOCK);
-            if (cls == 0x0C0330 && !xhci) xhci = start_driver("usb", ecamPhys, dev, fn, cfg, 0, H_TERM);
+            if (cls == 0x0C0330 && !xhci) xhci = start_driver("usb",  ecamPhys, dev, fn, cfg, 0, H_TERM);
+            if (cls == 0x020000 && !netd) netd = start_driver("netd", ecamPhys, dev, fn, cfg, 0, H_NETD);
             if (fn == 0 && !(cfg[0x0E] & 0x80)) break;
         }
     }
     if (!ahci) gonj_log("pci: no AHCI controller started");
     if (!xhci) gonj_log("pci: no xHCI controller started");
+    if (!netd) gonj_log("pci: no xHCI controller started");
     return 0;
 }
 

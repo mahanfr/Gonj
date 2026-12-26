@@ -151,11 +151,13 @@ static int identify(void) {
 static int init_controller(uint64_t barSize) {
     volatile uint16_t* cfg = gonj_mmio_map(H_CFG, 0, 4096);
     if (!cfg) { gonj_log("ahci: cannot map config space"); return -1; }
-    cfg[2] |= (1u << 1) | (1u << 2);                    // command register: memory space + bus master
+    // command register: memory space + bus master
+    cfg[2] |= (1u << 1) | (1u << 2);
 
     HBAMem* hba = gonj_mmio_map(H_BAR, 0, barSize);
     if (!hba) { gonj_log("ahci: cannot map registers"); return -1; }
-    hba->ghc |= 1u << 31;                               // AHCI enable
+    // AHCI enable
+    hba->ghc |= 1u << 31;
 
     uint32_t pi = hba->pi;
     for (uint32_t i = 0; i < 32; i++) {
