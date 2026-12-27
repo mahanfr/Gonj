@@ -3,19 +3,25 @@
 #include <stdint.h>
 
 #define DMA_BYTES         (21 * 4096) // 84 KiB
-#define TX_RING_BUF_SIZE  (8  * 16)
-#define RX_RING_BUF_SIZE  (32 * 16)
-#define TX_BUF_SIZE       (8  * 2048) // 16 KiB
-#define RX_BUF_SIZE       (32 * 2048) // 64 KiB
-#define NUM_TX_DESC 8
-#define NUM_RX_DESC 32
+#define NUM_TX_DESC       8
+#define NUM_RX_DESC       32
+#define TX_RING_BUF_SIZE  (NUM_TX_DESC * 16)
+#define RX_RING_BUF_SIZE  (NUM_RX_DESC * 16)
+#define TX_BUF_SIZE       (NUM_TX_DESC * 2048) // 16 KiB
+#define RX_BUF_SIZE       (NUM_RX_DESC * 2048) // 64 KiB
 
 #define REG_CTRL     0x0000
 #define REG_STAT     0x0008
 #define REG_EEPROM   0x0014
 #define REG_IMC      0x00D8
+#define REG_RCTL     0x0100
 #define REG_TCTL     0x0400
 #define REG_TIPG     0x0410
+#define REG_RDBAL    0x2800
+#define REG_RDBAH    0x2804
+#define REG_RDLEN    0x2808
+#define REG_RDH      0x2810
+#define REG_RDT      0x2818
 #define REG_TDBAL    0x3800
 #define REG_TDBAH    0x3804
 #define REG_TDLEN    0x3808
@@ -29,6 +35,10 @@
 #define TCTL_PSP     (1u << 3)
 #define TCTL_CT      (0x0F << 4)
 #define TCTL_COLD    (0x40 << 12)
+
+#define RCTL_EN      (1u << 1)
+#define RCTL_BAM     (1u << 15)
+#define RCTL_SECRC   (1u << 26)
 
 #define CTRL_SLU     (1u << 6)
 #define CTRL_RST     (1u << 26)
@@ -203,7 +213,7 @@ static bool SetLinkUp(E1000* dev) {
 
 static void SetupTXRing(E1000* dev, uint64_t phys) {
     dev->tx_ring = (e1000_tx_desc*) dev->dma;
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < NUM_TX_DESC; i++)
         dev->tx_ring[i].addr = phys + 4096 + i * 2048;
     writeCommand(dev, REG_TDBAL, (uint32_t) phys);
     writeCommand(dev, REG_TDBAH, (uint32_t)(phys >> 32));
@@ -214,6 +224,23 @@ static void SetupTXRing(E1000* dev, uint64_t phys) {
 
     writeCommand(dev, REG_TIPG, 0x0060200A);
     writeCommand(dev, REG_TCTL, TCTL_EN | TCTL_PSP | TCTL_CT | TCTL_COLD);
+}
+
+static void SetupRXRing(E1000* dev, uint64_t phys) {
+    uint32_t offset = TX_RING_BUF_SIZE;
+    dev->rx_ring = (e1000_rx_desc*)(dev->dma + offset);
+    for (int i = 0; i < NUM_RX_DESC; i++) {
+        dev->rx_ring[i].addr = phys + 4096 + TX_BUF_SIZE + i * 2048;
+        dev->rx_ring[i].status = 0;
+    }
+    uint64_t ring = phys + offset;
+    writeCommand(dev, REG_RDBAL, (uint32_t) ring);
+    writeCommand(dev, REG_RDBAH, (uint32_t)(ring >> 32));
+    writeCommand(dev, REG_RDLEN, RX_RING_BUF_SIZE);
+    writeCommand(dev, REG_RDH, 0);
+    writeCommand(dev, REG_RDT, NUM_RX_DESC - 1);
+    dev->rx_cur = 0;
+    writeCommand(dev, REG_RCTL, RCTL_EN | RCTL_BAM | RCTL_SECRC);
 }
 
 static bool StartDevice(void) {
@@ -228,6 +255,7 @@ static bool StartDevice(void) {
     dev->dma = gonj_dma_alloc(H_DMA, DMA_BYTES, &phys);
     if (!dev->dma) {gonj_log("netd: cannot allocate DMA memory"); return false; }
     SetupTXRing(dev, phys);
+    SetupRXRing(dev, phys);
 
     return true;
 }
@@ -253,6 +281,25 @@ static bool SendPacket(E1000* dev, const void* p_data, uint16_t length) {
     return false;
 }
 
+static bool HandleReceive(E1000* dev) {
+    bool got_packet = false;
+    for (int i = 0; i < NUM_RX_DESC; i++) {
+        e1000_rx_desc* d = &dev->rx_ring[dev->rx_cur];
+        if (!(d->status & 0x01)) break;                  // DD
+
+        if ((d->status & 0x02) && !d->errors) {          // EOP, no errors
+            uint8_t* b = dev->dma + 4096 + TX_BUF_SIZE + dev->rx_cur * 2048;
+            gonj_logf("netd: rx %u bytes from %02x:%02x:%02x:%02x:%02x:%02x type %02x%02x",
+                      (unsigned) d->length, b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13]);
+            got_packet = true;
+        }
+        d->status = 0;
+        writeCommand(dev, REG_RDT, dev->rx_cur);
+        dev->rx_cur = (dev->rx_cur + 1) % NUM_RX_DESC;
+    }
+    return got_packet;
+}
+
 int gonj_main(uint64_t barsize) {
     if (!InitDevice(barsize)) return -1;
     if (!StartDevice())       return -1;
@@ -265,6 +312,24 @@ int gonj_main(uint64_t barsize) {
     frame[12] = 0x88; frame[13] = 0xB5;
     memcpy(frame + 14, "hello from gonj", 15);
     if (SendPacket(&g_device, frame, sizeof(frame))) gonj_log("netd: test frame sent");
+
+    uint8_t arp[60] = {0};
+    memset(arp, 0xFF, 6);
+    memcpy(arp + 6, &g_device.macAddr, 6);
+    const uint8_t hdr[] = {0x08,0x06, 0,1, 0x08,0, 6, 4, 0,1};
+    memcpy(arp + 12, hdr, sizeof(hdr));
+    memcpy(arp + 22, &g_device.macAddr, 6);
+    const uint8_t src_ip[] = {10,0,2,15}, dst_ip[] = {10,0,2,2};
+    memcpy(arp + 28, src_ip, 4);
+    memcpy(arp + 38, dst_ip, 4);
+
+    bool got = false;
+    if (SendPacket(&g_device, arp, sizeof(arp)))
+        for (int i = 0; i < 1000 && !got; i++) {
+            got = HandleReceive(&g_device);
+            if (!got) gonj_sleep(1);
+        }
+    gonj_log(got ? "netd: RX test passed" : "netd: RX test FAILED");
 
     for(;;) {
         gonj_sleep(1);
