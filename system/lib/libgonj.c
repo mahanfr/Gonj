@@ -1,4 +1,5 @@
 #include "../gonj.h"
+#include <stdint.h>
 
 void gonj_start(uint64_t arg);
 
@@ -133,3 +134,12 @@ uint32_t gonj_le32(const uint8_t* p) {
 }
 
 uint64_t gonj_le64(const uint8_t* p) { return (uint64_t) gonj_le32(p) | ((uint64_t) gonj_le32(p + 4) << 32); }
+
+uint16_t gonj_hton16(uint16_t val) {
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    return (uint16_t)((val << 8) | (val >> 8));
+#else
+    return val;
+#endif
+}
+

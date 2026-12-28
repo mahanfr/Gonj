@@ -56,6 +56,8 @@ size_t   gonj_utf1628(const uint16_t* src, size_t n, char* dst, size_t cap);
 uint16_t gonj_le16(const uint8_t* p);
 uint32_t gonj_le32(const uint8_t* p);
 uint64_t gonj_le64(const uint8_t* p);
+uint16_t gonj_hton16(uint16_t val);
+#define  gonj_ntoh16(val) gonj_hton16(val)
 
 // every program defines this; its return value is the exit code
 int gonj_main(uint64_t arg);
