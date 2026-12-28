@@ -2,17 +2,25 @@
 #include "../lib/net/net.h"
 
 static E1000 g_nic;
-static NetIF g_if;
+static NetIF g_if = {
+    // QEMU user netwrok defaults
+    .ip      = { 10, 0, 2, 15 },
+    .gateway = { 10, 0, 2,  2 },
+    .netmask = { 255, 255, 255, 0 }
+};
 
 static bool nic_send(const void* frame, uint16_t len) {
     return e1000_send(&g_nic, frame, len);
 }
 
 int gonj_main(uint64_t barSize) {
-    if (!e1000_init(&g_nic, H_CFG, H_BAR, barSize, H_DMA)) return 1;
+    if (!e1000_init(&g_nic, H_CFG, H_BAR, barSize, H_DMA)) {
+        gonj_log("netd: e1000 init failed");
+        return 1;
+    }
     memcpy(g_if.mac, &g_nic.macAddr, 6);
     g_if.send = nic_send;
-    // set ip, gateway and netmask here
+    gonj_log("netd: Ethernet up");
 
     static uint8_t frame[2048];
     for (;;) {

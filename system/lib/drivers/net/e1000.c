@@ -186,30 +186,29 @@ static bool SendPacket(E1000* dev, const void* p_data, uint16_t length) {
 }
 
 bool e1000_init(E1000 *dev, int cfg, int bar, uint64_t barSize, int dma) {
-    if (!InitDevice(dev, bar)) return false;
-    if (!StartDevice(dev))     return false;
+    if (!InitDevice(dev, barSize)) return false;
+    if (!StartDevice(dev))         return false;
     return true;
 }
 
 bool e1000_send(E1000* dev, const void* frame, uint16_t len) {
-    return SendPacket(dev, frame, sizeof(frame));
+    return SendPacket(dev, frame, len);
 }
 
-int e1000_receive(E1000* dev, uint8_t* out, uint16_t len) {
-    bool got_packet = false;
-    for (int i = 0; i < NUM_RX_DESC; i++) {
+int e1000_receive(E1000* dev, uint8_t* out, uint16_t cap) {
+    for (;;) {
         e1000_rx_desc* d = &dev->rx_ring[dev->rx_cur];
-        if (!(d->status & 0x01)) break;
+        if (!(d->status & 0x01)) return 0;
 
-        if ((d->status & 0x02) && !d->errors) {
-            uint8_t* b = dev->dma + 4096 + TX_BUF_SIZE + dev->rx_cur * 2048;
-            gonj_logf("netd: rx %u bytes from %02x:%02x:%02x:%02x:%02x:%02x type %02x%02x",
-                      (unsigned) d->length, b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13]);
-            got_packet = true;
+        int n = 0;
+        uint16_t len = d->length;
+        if ((d->status & 0x02) && !d->errors && len <= cap) {
+            memcpy(out, dev->dma + 4096 + TX_BUF_SIZE + dev->rx_cur * 2048, len);
+            n = len;
         }
         d->status = 0;
         writeCommand(dev, REG_RDT, dev->rx_cur);
         dev->rx_cur = (dev->rx_cur + 1) % NUM_RX_DESC;
+        if (n) return n;
     }
-    return got_packet;
 }

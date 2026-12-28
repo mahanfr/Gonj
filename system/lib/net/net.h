@@ -5,8 +5,10 @@
 #include <stdbool.h>
 
 typedef struct {
-    uint8_t  mac[6];
-    uint32_t ip, gateway, netmask;
+    uint8_t mac[6];
+    uint8_t ip[4];
+    uint8_t gateway[4];
+    uint8_t netmask[4];
     bool   (*send)(const void* frame, uint16_t len);
 } NetIF;
 

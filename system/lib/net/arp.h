@@ -10,7 +10,7 @@
 #define ARP_ETHER_HLEN      0x06
 
 #define ARP_IPV4_PTYPE      0x0800
-#define ARP_IPV4_PLEN       0x08
+#define ARP_IPV4_PLEN       0x04
 
 #define ARP_OPER_REQ        0x01
 #define ARP_OPER_RPLY       0x02
@@ -27,7 +27,13 @@ typedef struct {
     uint8_t   dstpr[4]; // Destination protocol address - plen bytes
 } ARPHeader;
 
-bool arp_request(NetIF* nif, uint8_t destIp[4]);
-void arp_reply();
+// broadcast to find mac of the ip owner
+bool arp_request(NetIF* nif, const uint8_t destIp[4]);
+// answer a request by MAC
+bool arp_reply(NetIF* nif, const ARPHeader* req);
+// handle a received ARP packet
+void arp_input(NetIF* nif, const uint8_t* data, uint16_t len);
+// true and fills mac if ip is in the cache
+bool arp_lookup(const uint8_t ip[4], uint8_t mac[6]);
 
 #endif // !LIB_NET_ARP

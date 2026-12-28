@@ -93,7 +93,7 @@ int gonj_main(uint64_t ecamPhys) {
     }
     if (!ahci) gonj_log("pci: no AHCI controller started");
     if (!xhci) gonj_log("pci: no xHCI controller started");
-    if (!netd) gonj_log("pci: no xHCI controller started");
+    if (!netd) gonj_log("pci: no network controller started");
     return 0;
 }
 

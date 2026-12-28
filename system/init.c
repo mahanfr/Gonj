@@ -70,8 +70,8 @@ int gonj_main(uint64_t arg) {
                         (uint32_t) must_dup(DMA,  R_USE  | R_DUP, "dma"),
                         (uint32_t) must_dup(blk,  R_RECV | R_DUP, "block recv"),
                         (uint32_t) must_dup(term, R_SEND | R_DUP, "term send"),
-                        (uint32_t) must_dup(net,  R_SEND | R_DUP, "net recv")};
-    spawn("pci", bi->ecam, pci, 5);
+                        (uint32_t) must_dup(net,  R_RECV | R_DUP, "net recv")};
+    spawn("pci", bi->ecam, pci, 6);
 
     uint32_t fsd[2] = { (uint32_t) must_dup(blk,  R_SEND | R_DUP, "block send"),
                         (uint32_t) must_dup(fsEp, R_RECV | R_DUP, "fs recv") };
@@ -84,6 +84,7 @@ int gonj_main(uint64_t arg) {
     gonj_close(blk);
     gonj_close(fsEp);
     gonj_close(term);
+    gonj_close(net);
 
     start_shell(shell, 3);
     return 0;
