@@ -4,10 +4,12 @@
 #include "lib/proc/load.h"
 #include "lib/proc/elf.h"
 #include "lib/proto/fs.h"
+#include "lib/proto/process.h"
 #include <stdint.h>
 
 #define SPAWNER 0
 #define MMIO    1
+#define MSI     4
 #define DMA     5
 #define FB      6
 #define SHELL_PATH "sata0:/bin/shell.elf"
@@ -47,7 +49,12 @@ static void start_shell(const uint32_t* caps, int n) {
     if (!image) { gonj_logf("init: %s", box); return; }
 
     const char* why = NULL;
-    int64_t r = elf_spawn(SPAWNER, "shell", image, size, 0, caps, (uint64_t) n, &why);
+    static const ProcessParams pp = {
+        .stdIn = HANDLE_NONE, .stdOut = HANDLE_NONE, .stdErr = HANDLE_NONE,
+        .fs = HANDLE_NONE, .net = HANDLE_NONE, .cmdline = "shell",
+    };
+    int64_t r = elf_spawn_block(SPAWNER, "shell", image, size, &pp, sizeof(pp), PARAMS_VA,
+                            0, caps, (uint64_t) n, &why);
     free(image);
     if (r < 0) gonj_logf("init: shell: %s (%lld)", why, (long long) r);
     else       gonj_close((int) r);
@@ -65,27 +72,29 @@ int gonj_main(uint64_t arg) {
                              (uint32_t) must_dup(term, R_RECV | R_DUP, "term recv") };
     spawn("term", (uint64_t) bi->width | ((uint64_t) bi->height << 16) | ((uint64_t) bi->pitch << 32), termCaps, 2);
 
-    uint32_t pci[6] = { (uint32_t) must_dup(SPAWNER, R_SPAWN | R_DUP, "spawner"),
+    uint32_t pci[7] = { (uint32_t) must_dup(SPAWNER, R_SPAWN | R_DUP, "spawner"),
                         (uint32_t) must_dup(MMIO, R_USE  | R_DUP, "mmio"),
                         (uint32_t) must_dup(DMA,  R_USE  | R_DUP, "dma"),
                         (uint32_t) must_dup(blk,  R_RECV | R_DUP, "block recv"),
                         (uint32_t) must_dup(term, R_SEND | R_DUP, "term send"),
-                        (uint32_t) must_dup(net,  R_RECV | R_DUP, "net recv")};
-    spawn("pci", bi->ecam, pci, 6);
+                        (uint32_t) must_dup(net,  R_SEND | R_RECV | R_DUP, "net recv"),
+                        (uint32_t) must_dup(MSI, R_USE | R_DUP, "msi pool")};
+    spawn("pci", bi->ecam, pci, 7);
 
     uint32_t fsd[2] = { (uint32_t) must_dup(blk,  R_SEND | R_DUP, "block send"),
                         (uint32_t) must_dup(fsEp, R_RECV | R_DUP, "fs recv") };
     spawn("fsd", 0, fsd, 2);
 
-    uint32_t shell[3] = { must_dup(term, R_SEND | R_DUP, "term send"),
+    uint32_t shell[4] = { must_dup(term, R_SEND | R_DUP, "term send"),
                           must_dup(fsEp, R_SEND | R_DUP, "fs send"),
-                          must_dup(SPAWNER, R_SPAWN | R_DUP, "spawner") };
+                          must_dup(SPAWNER, R_SPAWN | R_DUP, "spawner"),
+                          must_dup(net,  R_SEND | R_DUP, "net send") };
 
     gonj_close(blk);
     gonj_close(fsEp);
     gonj_close(term);
     gonj_close(net);
 
-    start_shell(shell, 3);
+    start_shell(shell, 4);
     return 0;
 }

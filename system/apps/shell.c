@@ -10,6 +10,7 @@
 #define H_TERM    0
 #define H_FS      1
 #define H_SPAWNER 2
+#define H_NET     3
 #define BUF_BYTES 65536
 #define LINE_MAX  256
 #define ARGS_MAX  8
@@ -322,6 +323,7 @@ static int run_program(int argc, char** argv) {
     static ProcessParams pp;
     memset(&pp, 0, sizeof(pp));
     pp.stdIn = 0; pp.stdOut = 1; pp.stdErr = 2; pp.fs = HANDLE_NONE;
+    pp.net = 3;
 
     size_t n = 0;
     for (int i = 0; i < argc && n < sizeof(pp.cmdline) - 1; i++) {
@@ -347,10 +349,10 @@ static int run_program(int argc, char** argv) {
     if (!image) return 0;
 
     flush();
-    uint32_t caps[3] = { H_TERM, H_TERM, H_TERM };
+    uint32_t caps[4] = { H_TERM, H_TERM, H_TERM, H_NET };
     const char* why = NULL;
     int64_t proc = elf_spawn_block(H_SPAWNER, "app", image, size, &pp, sizeof(pp), PARAMS_VA,
-                                   0, caps, 3, &why);
+                                   0, caps, 4, &why);
     free(image);
     if (proc < 0) { emitf("%s: %s\n", cmd, why); return 1; }
 
@@ -359,8 +361,7 @@ static int run_program(int argc, char** argv) {
     return 1;
 }
 
-int gonj_main(uint64_t arg) {
-    (void) arg;
+int main(void) {
     g_tshm = (int) gonj_shm_create(4096);
     g_tbuf = gonj_shm_map(g_tshm);
     g_events = (int) gonj_ep_create();

@@ -63,7 +63,7 @@ bundle: base-img build system
 	mcopy -i $(TARGET) $(BUILD_DIR)/gonj.elf ::
 	mcopy -i $(TARGET) $(ASSETS) ::
 	mcopy -i $(TARGET) system/build/bundle.bin ::
-	mcopy -i $(TARGET) system/build/shell.elf system/build/apps/*.elf ::/bin 
+	mcopy -i $(TARGET) system/build/apps/*.elf ::/bin 
 	@ echo DONE. CREATED $(TARGET)
 
 run: bundle
@@ -74,7 +74,7 @@ run: bundle
 	-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
 	-monitor telnet:127.0.0.1:5555,server,nowait \
     -m 256M -k en-us \
-	-netdev user,id=n0 -device e1000,netdev=n0 -object filter-dump,id=f0,netdev=n0,file=net.pcap \
+	-netdev user,id=n0 -device e1000e,netdev=n0 -object filter-dump,id=f0,netdev=n0,file=net.pcap \
 	-vga std -display sdl \
 	-serial stdio -d guest_errors
 

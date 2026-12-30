@@ -13,6 +13,6 @@ typedef struct {
 } NetIF;
 
 void net_input(NetIF* nif, const uint8_t* frame, uint16_t len);
-void net_tick(NetIF* nif, uint64_t now_ms);
+bool net_tick(NetIF* nif, uint64_t now_ms);
 
 #endif // !LIB_NET_H

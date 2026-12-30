@@ -9,7 +9,7 @@
 
 typedef struct {
     // handles in the CHILD, HANDLE_NONE if absent
-    uint32_t stdIn, stdOut, stdErr, fs;
+    uint32_t stdIn, stdOut, stdErr, fs, net;
     char     cwd[256];
     // one string;
     char     cmdline[1024];

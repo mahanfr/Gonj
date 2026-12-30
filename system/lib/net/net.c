@@ -17,19 +17,20 @@ void net_input(NetIF* nif, const uint8_t* frame, uint16_t len) {
     }
 }
 
-void net_tick(NetIF* nif, uint64_t now_ms) {
+bool net_tick(NetIF* nif, uint64_t now_ms) {
     static uint64_t nextTry;
     static bool resolved;
-    if (resolved) return;
+    if (resolved) return resolved;
 
     uint8_t mac[6];
     if (arp_lookup(nif->gateway, mac)) {
         resolved = true;
         gonj_logf("net/arp: gateway is at %02x:%02x:%02x:%02x:%02x:%02x",
                   mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-        return;
+        return resolved;
     }
-    if (now_ms < nextTry) return;
+    if (now_ms < nextTry) return resolved;
     nextTry = now_ms + 1000;
     if (!arp_request(nif, nif->gateway)) gonj_log("net/arp: request not sent");
+    return resolved;
 }

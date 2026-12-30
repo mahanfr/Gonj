@@ -100,5 +100,8 @@ typedef struct {
 bool e1000_init(E1000* dev, int cfg, int bar, uint64_t barSize, int dma);
 bool e1000_send(E1000* dev, const void* frame, uint16_t len);
 int  e1000_receive(E1000* dev, uint8_t* out, uint16_t cap);
+bool e1000_enable_irq(E1000* dev, int pool, int ep, uint64_t bits);
+void e1000_irq_begin(E1000* dev);
+void e1000_irq_end(E1000* dev);
 
 #endif // !DRIVERS_NET_E1000

@@ -13,6 +13,7 @@
 #define H_BLOCK   3
 #define H_TERM    4
 #define H_NETD    5
+#define H_MSI     6
 
 static uint32_t rd32(volatile uint8_t* cfg, uint32_t off) { return *(volatile uint32_t*)(cfg + off); }
 static void     wr32(volatile uint8_t* cfg, uint32_t off, uint32_t v) { *(volatile uint32_t*)(cfg + off) = v; }
@@ -47,7 +48,7 @@ static int read_bar(volatile uint8_t* cfg, uint32_t index, uint64_t* base, uint6
 // Starts `driver` for the function at (dev, fn) with: config space, register BAR, a DMA quota
 // below 4 GiB, and the given endpoint handle. The BAR size is the driver's argument.
 static int start_driver(const char* driver, uint64_t ecam, uint32_t dev, uint32_t fn,
-                        volatile uint8_t* cfg, uint32_t barIndex, uint32_t endpointHandle) {
+                        volatile uint8_t* cfg, uint32_t barIndex, uint32_t endpointHandle, uint32_t extra) {
     uint64_t base, size;
     if (!read_bar(cfg, barIndex, &base, &size)) {
         gonj_logf("pci: %s: BAR%u is not an assigned memory BAR", driver, barIndex);
@@ -62,8 +63,8 @@ static int start_driver(const char* driver, uint64_t ecam, uint32_t dev, uint32_
         return 0;
     }
     // the driver sees these as its handles 0..3: config, registers, DMA, its endpoint
-    uint32_t handles[4] = { (uint32_t) cfgCap, (uint32_t) barCap, (uint32_t) dmaCap, endpointHandle };
-    int64_t pid = gonj_spawn_caps(H_SPAWNER, driver, size, handles, 4);
+    uint32_t handles[5] = { (uint32_t) cfgCap, (uint32_t) barCap, (uint32_t) dmaCap, endpointHandle, extra };
+    int64_t pid = gonj_spawn_caps(H_SPAWNER, driver, size, handles, extra == HANDLE_NONE ? 4 : 5);
     gonj_close((int) cfgCap);
     gonj_close((int) barCap);
     gonj_close((int) dmaCap);
@@ -85,9 +86,12 @@ int gonj_main(uint64_t ecamPhys) {
 
             // class, subclass, prog-if
             uint32_t cls = rd32(cfg, 8) >> 8;
-            if (cls == 0x010601 && !ahci) ahci = start_driver("ahci", ecamPhys, dev, fn, cfg, 5, H_BLOCK);
-            if (cls == 0x0C0330 && !xhci) xhci = start_driver("usb",  ecamPhys, dev, fn, cfg, 0, H_TERM);
-            if (cls == 0x020000 && !netd) netd = start_driver("netd", ecamPhys, dev, fn, cfg, 0, H_NETD);
+            if (cls == 0x010601 && !ahci)
+                ahci = start_driver("ahci", ecamPhys, dev, fn, cfg, 5, H_BLOCK, HANDLE_NONE);
+            if (cls == 0x0C0330 && !xhci)
+                xhci = start_driver("usb",  ecamPhys, dev, fn, cfg, 0, H_TERM, HANDLE_NONE);
+            if (cls == 0x020000 && !netd)
+                netd = start_driver("netd", ecamPhys, dev, fn, cfg, 0, H_NETD, (uint32_t) gonj_derive(H_MSI, 0, 1, R_USE | R_DUP));
             if (fn == 0 && !(cfg[0x0E] & 0x80)) break;
         }
     }

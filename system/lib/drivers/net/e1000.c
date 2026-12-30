@@ -1,5 +1,9 @@
 #include "e1000.h"
 
+#define REG_ICR  0x00C0
+#define REG_IMS  0x00D0
+#define RX_IRQS  ((1u << 2) | (1u << 4) | (1u << 6) | (1u << 7))
+
 static uint32_t Rd32(volatile uint8_t* base, uint32_t off) {
     return *(volatile uint32_t*)(base + off); }
 static void Wr32(volatile uint8_t* base, uint32_t off, uint32_t v) { *(volatile uint32_t*)(base + off) = v; }
@@ -60,7 +64,7 @@ static bool ReadMacAddress(E1000* dev) {
         mac |= (temp & 0xFFFF) << 16;
         temp = EEPromRead(dev, 2);
         mac |= (temp & 0xFFFF) << 32;
-    } else mac = *(volatile uint64_t*)(dev->mem_base + 0x5400);
+    } else mac = readCommand(dev, REG_RAL0) | ((uint64_t) readCommand(dev, REG_RAH0) << 32);
     gonj_logf("e1000: %02lx:%02lx:%02lx:%02lx:%02lx:%02lx",
               mac & 0xFF, (mac >> 8) & 0xFF, (mac >> 16) & 0xFF, (mac >> 24) & 0xFF,
               (mac >> 32) & 0xFF, (mac >> 40) & 0xFF);
@@ -212,3 +216,30 @@ int e1000_receive(E1000* dev, uint8_t* out, uint16_t cap) {
         if (n) return n;
     }
 }
+
+bool e1000_enable_irq(E1000* dev, int pool, int ep, uint64_t bits) {
+    volatile uint8_t* cfg = gonj_mmio_map(H_CFG, 0, 4096);
+    if (!cfg || !(cfg[0x06] & 0x10)) return false;
+
+    uint8_t cap = cfg[0x34] & 0xFC;
+    while (cap && cfg[cap] != 0x05) cap = cfg[cap + 1] & 0xFC;
+    if (!cap) return false;
+
+    gonj_msi msi;
+    if (gonj_irq_msi(pool, ep, bits, &msi) < 0) return false;
+
+    volatile uint16_t* ctrl = (volatile uint16_t*)(cfg + cap + 2);
+    bool is64 = *ctrl & (1u << 7);
+    *(volatile uint32_t*)(cfg + cap + 4) = (uint32_t) msi.addr;
+    if (is64) *(volatile uint32_t*)(cfg + cap + 8) = (uint32_t)(msi.addr >> 32);
+    *(volatile uint16_t*)(cfg + cap + (is64 ? 12 : 8)) = (uint16_t) msi.data;
+    *ctrl = (uint16_t)((*ctrl & ~(7u << 4)) | 1u);
+    return true;
+}
+
+void e1000_irq_begin(E1000* dev) {
+    writeCommand(dev, REG_IMC, 0xFFFFFFFF);
+    writeCommand(dev, REG_ICR, readCommand(dev, REG_ICR));
+}
+
+void e1000_irq_end(E1000* dev) { writeCommand(dev, REG_IMS, RX_IRQS); }
