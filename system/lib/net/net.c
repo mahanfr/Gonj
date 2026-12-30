@@ -2,6 +2,7 @@
 #include "arp.h"
 #include "ether.h"
 #include "../../gonj.h"
+#include "ip.h"
 #include <stdint.h>
 
 void net_input(NetIF* nif, const uint8_t* frame, uint16_t len) {
@@ -12,20 +13,14 @@ void net_input(NetIF* nif, const uint8_t* frame, uint16_t len) {
     uint64_t payloadLen = (uint16_t) (len - sizeof(eth));
     switch (gonj_ntoh16(eth.etherType)) {
         case ETHERTYPE_ARP: arp_input(nif, payload, payloadLen); break;
-        case ETHERTYPE_IPV4: break;
+        case ETHERTYPE_IPV4: ip_handle(nif, payload, payloadLen); break;
     }
 }
 
 void net_tick(NetIF* nif, uint64_t now_ms) {
     static uint64_t nextTry;
     static bool resolved;
-    static int tries;
-
     if (resolved) return;
-    if (tries > 5) {
-        gonj_log("net/arp: request timeout after 5s");
-        return;
-    }
 
     uint8_t mac[6];
     if (arp_lookup(nif->gateway, mac)) {
@@ -36,6 +31,5 @@ void net_tick(NetIF* nif, uint64_t now_ms) {
     }
     if (now_ms < nextTry) return;
     nextTry = now_ms + 1000;
-    tries ++;
     if (!arp_request(nif, nif->gateway)) gonj_log("net/arp: request not sent");
 }

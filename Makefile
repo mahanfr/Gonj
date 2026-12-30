@@ -1,7 +1,7 @@
 LD = ld
 CC = gcc
 CFLAGS = -ffreestanding -fshort-wchar -Wall -Wextra -pedantic -Wmissing-prototypes -Wstrict-prototypes -Wold-style-definition -mno-red-zone \
-		  -g -fno-omit-frame-pointer -fno-stack-protector -fno-pic -fno-pie -fno-tree-loop-distribute-patterns -O2
+		  -g -fno-omit-frame-pointer -fno-stack-protector -fno-pic -fno-pie -fno-tree-loop-distribute-patterns -O2 -MMD -MP
 LDFLAGS = -T ./linker.ld -static -Bsymbolic -nostdlib
 BUILD_DIR = build
 KERNEL_DIR = kernel
